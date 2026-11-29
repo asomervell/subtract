@@ -37,7 +37,7 @@ cp -a "$ROOT/generated/ghostty/." "$STAGE/usr/share/${PKG_NAME}/ghostty/"
 cp -a "$ROOT/generated/applications/." "$STAGE/usr/share/${PKG_NAME}/applications/"
 cp -a "$ROOT/generated/branding/." "$STAGE/usr/share/${PKG_NAME}/branding/"
 
-# 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers (+ branded login variants)
+# 1b. Subtract default light/dark wallpapers (+ matte paper/stone & branded login variants)
 cp -a "$ROOT/generated/wallpapers/." "$STAGE/usr/share/backgrounds/${PKG_NAME}/"
 
 # 1c. Translucent Liquid Glass icon themes + canonical hicolor solid thick dash symbolic icon

@@ -665,7 +665,7 @@ impl SubtractSettings {
             )
             .add(
                 settings::item::builder("Sync Subtract wallpaper with mode")
-                    .description("Switch between cotton-paper and stone wallpapers automatically")
+                    .description("Switch between Subtract light and dark wallpapers automatically")
                     .toggler(self.state.sync_subtract_wallpaper, Message::SetSyncWallpaper),
             );
 
@@ -727,17 +727,17 @@ impl SubtractSettings {
         let look_row = widget::row::with_capacity(2)
             .spacing(8)
             .push(if look == SurfaceLook::Flat {
-                widget::button::suggested("Flat (Linear / Vercel)")
+                widget::button::suggested("Flat")
                     .on_press(Message::SetSurfaceLook(SurfaceLook::Flat))
             } else {
-                widget::button::standard("Flat (Linear / Vercel)")
+                widget::button::standard("Flat")
                     .on_press(Message::SetSurfaceLook(SurfaceLook::Flat))
             })
             .push(if look == SurfaceLook::LiquidGlass {
-                widget::button::suggested("Liquid Glass (Tahoe)")
+                widget::button::suggested("Glass")
                     .on_press(Message::SetSurfaceLook(SurfaceLook::LiquidGlass))
             } else {
-                widget::button::standard("Liquid Glass (Tahoe)")
+                widget::button::standard("Glass")
                     .on_press(Message::SetSurfaceLook(SurfaceLook::LiquidGlass))
             });
 

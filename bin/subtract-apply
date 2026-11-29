@@ -42,8 +42,23 @@ if [[ ! -f "$BACKUP_ROOT/gsettings.orig" ]] && command -v gsettings >/dev/null 2
   } > "$BACKUP_ROOT/gsettings.orig"
 fi
 
+# Preserve existing Light/Dark preference across reinstalls/re-applies
+EXISTING_IS_DARK=""
+if [[ -f "$TARGET_DIR/com.system76.CosmicTheme.Mode/v1/is_dark" ]]; then
+  EXISTING_IS_DARK="$(tr -d '[:space:]' < "$TARGET_DIR/com.system76.CosmicTheme.Mode/v1/is_dark")"
+fi
+
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
+
+if [[ "$EXISTING_IS_DARK" == "true" || "$EXISTING_IS_DARK" == "false" ]]; then
+  printf '%s\n' "$EXISTING_IS_DARK" > "$TARGET_DIR/com.system76.CosmicTheme.Mode/v1/is_dark"
+  if [[ "$EXISTING_IS_DARK" == "true" && -f "$TARGET_DIR/com.system76.CosmicBackground.Dark/v1/all" ]]; then
+    cp -f "$TARGET_DIR/com.system76.CosmicBackground.Dark/v1/all" "$TARGET_DIR/com.system76.CosmicBackground/v1/all"
+  elif [[ "$EXISTING_IS_DARK" == "false" && -f "$TARGET_DIR/com.system76.CosmicBackground.Light/v1/all" ]]; then
+    cp -f "$TARGET_DIR/com.system76.CosmicBackground.Light/v1/all" "$TARGET_DIR/com.system76.CosmicBackground/v1/all"
+  fi
+fi
 
 # 0. When running from source without the .deb installed yet, mirror wallpapers to user data dir
 #    so COSMIC can resolve the default light/dark background immediately.
@@ -131,9 +146,8 @@ if [[ -n "$GHOSTTY_SRC_DIR" ]]; then
   pkill -USR2 -x ghostty 2>/dev/null || true
 fi
 
-# 1. Ensure MacTahoe icons, cursors & Light/Dark translucent Glass variants are installed
-if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]] || \
-   [[ ! -d "/usr/share/icons/MacTahoe-cursors" && ! -d "$DATA_HOME/icons/MacTahoe-cursors" ]]; then
+# 1. Ensure MacTahoe icons & Light/Dark translucent Glass variants are installed
+if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]]; then
   if [[ -x "/usr/bin/subtract-icons-install" ]]; then
     /usr/bin/subtract-icons-install --dest "$DATA_HOME/icons" || true
   elif [[ -x "$SCRIPT_DIR/subtract-icons-install" ]]; then
@@ -166,43 +180,23 @@ fi
 
 if [[ "$IS_DARK" == "true" ]]; then
   GTK_THEME_NAME="MacTahoe-Dark"
+  GTK_COLOR_SCHEME="prefer-dark"
   ICON_THEME_NAME="MacTahoe-Glass-Dark"
 else
   GTK_THEME_NAME="MacTahoe-Light"
+  GTK_COLOR_SCHEME="prefer-light"
   ICON_THEME_NAME="MacTahoe-Glass-Light"
 fi
-# Authentic macOS black-with-white-outline pointer works cleanly on both Paper & Stone
-CURSOR_THEME_NAME="MacTahoe-cursors"
 
-# Normalize MacTahoe edge/corner resize cursors to crisp centered macOS double-arrows
-for cur_dir in "$DATA_HOME/icons/MacTahoe-cursors" "$DATA_HOME/icons/MacTahoe-dark-cursors"; do
-  if [[ -d "$cur_dir/cursors" && -w "$cur_dir/cursors" ]]; then
-    (
-      cd "$cur_dir/cursors"
-      [[ -e size_hor ]] && ln -sfn size_hor left_side && ln -sfn size_hor right_side
-      [[ -e size_ver ]] && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
-      [[ -e size_fdiag ]] && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
-      [[ -e size_bdiag ]] && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
-    )
-  fi
-  if [[ -d "$cur_dir/cursors_scalable" && -w "$cur_dir/cursors_scalable" ]]; then
-    (
-      cd "$cur_dir/cursors_scalable"
-      if [[ -d size_hor ]]; then
-        rm -rf left_side right_side && ln -sfn size_hor left_side && ln -sfn size_hor right_side
-      fi
-      if [[ -d size_ver ]]; then
-        rm -rf top_side bottom_side && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
-      fi
-      if [[ -d size_fdiag ]]; then
-        rm -rf top_left_corner bottom_right_corner && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
-      fi
-      if [[ -d size_bdiag ]]; then
-        rm -rf top_right_corner bottom_left_corner && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
-      fi
-    )
-  fi
-done
+# Detect Parallels / virtio-gpu early (custom XCURSOR_THEME breaks Parallels virtio-gpu
+# cursor sync and causes duplicate host + guest pointers).
+IS_PARALLELS=0
+if command -v systemd-detect-virt >/dev/null 2>&1 && \
+   [[ "$(systemd-detect-virt 2>/dev/null || true)" == "parallels" ]]; then
+  IS_PARALLELS=1
+elif grep -qi "parallels" /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null; then
+  IS_PARALLELS=1
+fi
 
 if [[ -n "$THEME_ROOT" && -d "$THEME_ROOT/$GTK_THEME_NAME" ]]; then
   echo "Activating $GTK_THEME_NAME (GTK3/GTK4/libadwaita glass + macOS traffic lights) ..."
@@ -222,36 +216,23 @@ fi
 
 if command -v gsettings >/dev/null 2>&1; then
   gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface color-scheme "$GTK_COLOR_SCHEME" 2>/dev/null || true
   gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME_NAME" 2>/dev/null || true
-  gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME_NAME" 2>/dev/null || true
-  gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
   gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
+  # Use stock system cursor theme so Parallels virtio-gpu hardware cursor stays in sync (single pointer)
+  gsettings set org.gnome.desktop.interface cursor-theme 'Pop' 2>/dev/null || true
 fi
 
-# Activate macOS cursor theme for cosmic-comp (xcursor default), Wayland, XWayland & GTK/Qt apps
-if [[ -d "/usr/share/icons/$CURSOR_THEME_NAME" || -d "$DATA_HOME/icons/$CURSOR_THEME_NAME" ]]; then
-  for default_dir in "$HOME/.icons/default" "$DATA_HOME/icons/default"; do
-    mkdir -p "$default_dir"
-    cat > "$default_dir/index.theme" <<EOF
-# Managed by subtract-apply
-[Icon Theme]
-Name=Default
-Comment=Subtract macOS Cursor Theme
-Inherits=${CURSOR_THEME_NAME}
-EOF
-  done
-
-  mkdir -p "$CONFIG_HOME/environment.d"
-  cat > "$CONFIG_HOME/environment.d/90-subtract-cursor.conf" <<EOF
-# Managed by subtract-apply
-XCURSOR_THEME=${CURSOR_THEME_NAME}
-XCURSOR_SIZE=24
-EOF
-
-  command -v systemctl >/dev/null 2>&1 && \
-    systemctl --user set-environment "XCURSOR_THEME=${CURSOR_THEME_NAME}" "XCURSOR_SIZE=24" 2>/dev/null || true
-  command -v dbus-update-activation-environment >/dev/null 2>&1 && \
-    dbus-update-activation-environment --systemd "XCURSOR_THEME=${CURSOR_THEME_NAME}" "XCURSOR_SIZE=24" 2>/dev/null || true
+# Clean up any legacy Subtract XCURSOR overrides that trigger double pointers on Parallels virtio-gpu
+for default_theme in "$HOME/.icons/default/index.theme" "$DATA_HOME/icons/default/index.theme"; do
+  if [[ -f "$default_theme" ]] && grep -q "^# Managed by subtract-apply$" "$default_theme"; then
+    rm -f "$default_theme"
+  fi
+done
+if [[ -f "$CONFIG_HOME/environment.d/90-subtract-cursor.conf" ]] && \
+   grep -q "^# Managed by subtract-apply$" "$CONFIG_HOME/environment.d/90-subtract-cursor.conf"; then
+  rm -f "$CONFIG_HOME/environment.d/90-subtract-cursor.conf"
+  command -v systemctl >/dev/null 2>&1 && systemctl --user unset-environment XCURSOR_THEME XCURSOR_SIZE 2>/dev/null || true
 fi
 
 # Expose themes, icons & gtk-4.0 glass CSS to user Flatpak apps
@@ -264,7 +245,7 @@ if command -v flatpak >/dev/null 2>&1; then
     --filesystem=~/.themes:ro \
     --filesystem=~/.icons:ro \
     --env="GTK_THEME=${GTK_THEME_NAME}" \
-    --env="XCURSOR_THEME=${CURSOR_THEME_NAME}" 2>/dev/null || true
+    --unset-env=XCURSOR_THEME 2>/dev/null || true
 fi
 
 # Restart dock applets so freedesktop-icons refreshes its startup LazyLock theme cache
@@ -282,13 +263,6 @@ fi
 
 # On Parallels / virtio-gpu, override Chrome launcher with --disable-gpu so it runs
 # natively on Wayland (avoids zwp_linux_dmabuf crash and gets crisp 2x HiDPI).
-IS_PARALLELS=0
-if command -v systemd-detect-virt >/dev/null 2>&1 && \
-   [[ "$(systemd-detect-virt 2>/dev/null || true)" == "parallels" ]]; then
-  IS_PARALLELS=1
-elif grep -qi "parallels" /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null; then
-  IS_PARALLELS=1
-fi
 
 SYS_CHROME_DESKTOP="/usr/share/applications/google-chrome.desktop"
 USER_APP_DIR="$DATA_HOME/applications"
@@ -307,6 +281,28 @@ if [[ "$IS_PARALLELS" -eq 1 ]] && [[ -f "$SYS_CHROME_DESKTOP" ]]; then
     sed 's|^Exec=/usr/bin/google-chrome-stable|Exec=/usr/bin/google-chrome-stable --disable-gpu|' "$SYS_CHROME_DESKTOP"
   } > "$USER_CHROME_DESKTOP"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+fi
+
+# On Parallels / Wayland, prlcp (Parallels Shared Clipboard) creates a visible wl_shell
+# popup surface to grab clipboard focus, showing up as a stray app icon on the COSMIC Dock.
+# Running prlcc/prlcp via XWayland (unset WAYLAND_DISPLAY) keeps host<->guest clipboard sync
+# working silently via an unmapped X11 window with zero dock clutter.
+if [[ "$IS_PARALLELS" -eq 1 && -f "/etc/xdg/autostart/prlcc.desktop" ]]; then
+  USER_AUTOSTART_DIR="$CONFIG_HOME/autostart"
+  mkdir -p "$USER_AUTOSTART_DIR"
+  cat > "$USER_AUTOSTART_DIR/prlcc.desktop" <<'EOF'
+# Managed by subtract-apply
+[Desktop Entry]
+Type=Application
+Name=Parallels Control Center
+Exec=env -u WAYLAND_DISPLAY /usr/bin/prlcc
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+  pkill -x prlcp 2>/dev/null || true
+  pkill -x prldnd 2>/dev/null || true
+  pkill -x prlcc 2>/dev/null || true
+  setsid -f env -u WAYLAND_DISPLAY /usr/bin/prlcc </dev/null >/dev/null 2>&1 || true
 fi
 
 # On Parallels / virtio-gpu (OpenGL <= 4.1), Ghostty requires OpenGL 4.3+ (SSBOs).
@@ -365,12 +361,12 @@ fi
 USER_AUTOSTART_DIR="$CONFIG_HOME/autostart"
 mkdir -p "$USER_AUTOSTART_DIR" "$USER_BIN_DIR"
 SESSION_SYNC_BIN=""
-if [[ -x "/usr/bin/subtract-session-sync" ]]; then
-  SESSION_SYNC_BIN="/usr/bin/subtract-session-sync"
-elif [[ -x "$SCRIPT_DIR/subtract-session-sync" ]]; then
+if [[ "$SCRIPT_DIR" != "/usr/bin" && -x "$SCRIPT_DIR/subtract-session-sync" ]]; then
   install -m 0755 "$SCRIPT_DIR/subtract-session-sync" "$USER_BIN_DIR/subtract-session-sync"
   [[ -x "$SCRIPT_DIR/subtract-hidpi" ]] && install -m 0755 "$SCRIPT_DIR/subtract-hidpi" "$USER_BIN_DIR/subtract-hidpi"
   SESSION_SYNC_BIN="$USER_BIN_DIR/subtract-session-sync"
+elif [[ -x "/usr/bin/subtract-session-sync" ]]; then
+  SESSION_SYNC_BIN="/usr/bin/subtract-session-sync"
 fi
 
 if [[ -n "$SESSION_SYNC_BIN" ]]; then

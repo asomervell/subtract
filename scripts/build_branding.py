@@ -422,27 +422,10 @@ def generate_plymouth_theme(plymouth_dir: Path, cfg: dict[str, Any]) -> None:
             sheen_phase=t,
         )
 
-    # 2. Static solid dash for LUKS unlock header & BGRT fallback (no text watermark)
-    _render_dash_png(
-        plymouth_dir / "header-image.png",
-        width=200,
-        height=64,
-        bar_w=104.0,
-        bar_h=20.0,
-        radius=6.0,
-        rgb=fg_rgb,
-        base_opacity=1.0,
-    )
-    _render_dash_png(
-        plymouth_dir / "bgrt-fallback.png",
-        width=144,
-        height=40,
-        bar_w=104.0,
-        bar_h=20.0,
-        radius=6.0,
-        rgb=fg_rgb,
-        base_opacity=1.0,
-    )
+    # 2. Do NOT emit header-image.png or bgrt-fallback.png alongside throbber-*.png:
+    #    Plymouth's two-step plugin renders header-image.png / bgrt-fallback.png *and*
+    #    the centered throbber simultaneously, which stacked two dashes into an '=' sign.
+    #    Keeping only throbber-0001..0060.png guarantees a single clean breathing dash.
 
     # 3. LUKS decryption & update UI assets (pure icon-only boot, zero wordmark text)
     _render_lock_png(plymouth_dir / "lock.png")

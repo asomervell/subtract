@@ -22,6 +22,7 @@ import build_icons
 
 ROOT = Path(__file__).resolve().parent.parent
 PALETTE_PATH = ROOT / "palette.json"
+ASSETS_WALLPAPERS_DIR = ROOT / "assets" / "wallpapers"
 GEN_DIR = ROOT / "generated"
 COSMIC_DIR = GEN_DIR / "cosmic"
 BUNDLES_DIR = GEN_DIR / "theme-bundles"
@@ -390,7 +391,8 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     # Keep background.divider transparent so libcosmic does not draw a jagged 1px
     # outer border around floating windows (app/mod.rs paints Container::custom with bg_divider()).
     bg_divider = "#00000000"
-    border = with_alpha(p["border"], "FF")
+    # In dark mode, use a delicate translucent dark-glass specular hairline instead of opaque white/grey.
+    border = "#FFFFFF1A" if is_dark else with_alpha(p["border"], "FF")
     acc = with_alpha(p["accent"], "FF")
     acc_on = with_alpha(p["accent_on"], "FF")
     succ = with_alpha(p["success"], "FF")
@@ -447,9 +449,9 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             disabled_border=with_alpha(base_col, "80"),
         )
 
-    btn_base = "#FFFFFF1A" if is_dark else "#00000012"
-    btn_hover = "#FFFFFF2B" if is_dark else "#00000020"
-    btn_pressed = "#FFFFFF12" if is_dark else "#00000033"
+    btn_base = "#FFFFFF14" if is_dark else "#00000012"
+    btn_hover = "#FFFFFF22" if is_dark else "#00000020"
+    btn_pressed = "#FFFFFF2E" if is_dark else "#00000033"
 
     return {
         "name": f'"{name}"',
@@ -822,9 +824,15 @@ def svg_data_uri(path: Path) -> str:
     return f"data:image/svg+xml;base64,{b64}"
 
 
+def image_data_uri(path: Path) -> str:
+    ext = path.suffix.lower()
+    mime = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"
+    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
 def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -> None:
-    paper_uri = "data:image/png;base64," + base64.b64encode(paper_wp.read_bytes()).decode("ascii")
-    stone_uri = "data:image/png;base64," + base64.b64encode(stone_wp.read_bytes()).decode("ascii")
+    paper_uri = image_data_uri(paper_wp)
+    stone_uri = image_data_uri(stone_wp)
     stone_branded_p = WALLPAPERS_DIR / "subtract-stone-branded.png"
     stone_branded_uri = (
         "data:image/png;base64," + base64.b64encode(stone_branded_p.read_bytes()).decode("ascii")
@@ -1095,8 +1103,8 @@ def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -
       <div class="desktop-stage" id="stage">
         <div class="top-bar" id="top-bar">
           <span title="Workspaces (Subtract)" style="display:inline-flex;align-items:center;"><svg width="16" height="16" viewBox="0 0 16 16" aria-label="Subtract"><rect x="1.5" y="6.75" width="13" height="2.5" rx="0.85" fill="currentColor"/></svg></span>
-          <span>Sat Nov 28 · 5:00 PM</span>
-          <span>Wi-Fi · Vol · 100%</span>
+          <span></span>
+          <span>Wi-Fi · Vol · 100% · Sat Nov 28 5:00 PM</span>
         </div>
         <div class="window-mock" id="win">
           <div class="win-header" id="win-header">
@@ -1385,8 +1393,12 @@ def main() -> None:
             ")\n"
         )
         write_text(COSMIC_DIR / f"com.system76.CosmicBackground.{mode_dir}/v1/all", bg_ron)
+        write_text(COSMIC_DIR / f"com.system76.CosmicBackground.{mode_dir}/v1/same-on-all", "true\n")
+        write_text(COSMIC_DIR / f"com.system76.CosmicBackground.{mode_dir}/v1/backgrounds", "[]\n")
         if is_dark == mode["is_dark"]:
             write_text(COSMIC_DIR / "com.system76.CosmicBackground/v1/all", bg_ron)
+            write_text(COSMIC_DIR / "com.system76.CosmicBackground/v1/same-on-all", "true\n")
+            write_text(COSMIC_DIR / "com.system76.CosmicBackground/v1/backgrounds", "[]\n")
 
         bundle_prefix = f"com.system76.CosmicThemeBundle.{slug}"
         write_text(BUNDLES_DIR / f"{bundle_prefix}.Package/v1/package_id", f'"{bundle_prefix}"\n')
@@ -1452,7 +1464,13 @@ def main() -> None:
     if stock_icon.is_file():
         shutil.copy2(stock_icon, layout_root / "icon.png")
 
-    # 7. Generate bespoke Cotton Paper & Architectural Stone wallpapers
+    # 7. Bundle repo wallpapers (foggy-light.jpg / foggy-dark.jpg) & generate fallback matte PNGs
+    WALLPAPERS_DIR.mkdir(parents=True, exist_ok=True)
+    if ASSETS_WALLPAPERS_DIR.is_dir():
+        for wp_src in sorted(ASSETS_WALLPAPERS_DIR.iterdir()):
+            if wp_src.is_file():
+                shutil.copy2(wp_src, WALLPAPERS_DIR / wp_src.name)
+
     paper_wp = WALLPAPERS_DIR / "subtract-paper.png"
     stone_wp = WALLPAPERS_DIR / "subtract-stone.png"
     generate_wallpaper_png(
@@ -1469,6 +1487,13 @@ def main() -> None:
         glow=(42, 41, 39),      # subtle neutral chalk sheen (zero brown)
         grain_amp=2,
     )
+
+    preview_light_wp = WALLPAPERS_DIR / Path(cfg["light"]["wallpaper"]).name
+    preview_dark_wp = WALLPAPERS_DIR / Path(cfg["dark"]["wallpaper"]).name
+    if not preview_light_wp.is_file():
+        preview_light_wp = paper_wp
+    if not preview_dark_wp.is_file():
+        preview_dark_wp = stone_wp
 
     # 7b. Generate Subtract Glass Light / Dark / Color icon themes
     build_icons.generate_all_icon_themes(ICONS_DIR)
@@ -1553,7 +1578,7 @@ def main() -> None:
     )
 
     # 8. Interactive visual preview
-    generate_preview_html(cfg, paper_wp, stone_wp)
+    generate_preview_html(cfg, preview_light_wp, preview_dark_wp)
     print(f"Generated Subtract COSMIC configs in {COSMIC_DIR}")
     print(f"Generated Subtract Theme Bundles in {BUNDLES_DIR}")
     print(f"Generated Subtract Layout preset in {layout_root}")

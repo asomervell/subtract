@@ -15,6 +15,7 @@ const DEFAULT_RIGHT_WING: &[&str] = &[
     "com.system76.CosmicAppletBattery",
     "com.system76.CosmicAppletNotifications",
     "com.system76.CosmicAppletPower",
+    "com.system76.CosmicAppletTime",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -644,15 +645,8 @@ pub fn reposition_clock_plugins(
             center.insert(0, CLOCK_APPLET.to_string());
         }
         ClockPosition::Right => {
-            // Place naturally just before Notifications or Power (macOS-style right side)
-            let insert_idx = right
-                .iter()
-                .position(|p| {
-                    p == "com.system76.CosmicAppletNotifications"
-                        || p == "com.system76.CosmicAppletPower"
-                })
-                .unwrap_or(right.len());
-            right.insert(insert_idx, CLOCK_APPLET.to_string());
+            // Place at the far right of the menu bar (macOS style)
+            right.push(CLOCK_APPLET.to_string());
         }
     }
 
@@ -705,6 +699,106 @@ pub fn format_wallpaper_ron(path: &str) -> String {
     format!(
         "(\n    output: \"all\",\n    source: Path(\"{path}\"),\n    filter_by_theme: false,\n    rotation_frequency: 3600,\n    transition_duration: 500,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)"
     )
+}
+
+fn resolve_subtract_wallpaper(primary: &str, fallback: &str) -> Option<String> {
+    let sys_primary = format!("/usr/share/backgrounds/subtract/{primary}");
+    if Path::new(&sys_primary).is_file() {
+        return Some(sys_primary);
+    }
+    if let Ok(xdg) = env::var("XDG_DATA_HOME") {
+        let user_primary = PathBuf::from(xdg).join("backgrounds/subtract").join(primary);
+        if user_primary.is_file() {
+            return Some(user_primary.to_string_lossy().into_owned());
+        }
+    } else if let Ok(home) = env::var("HOME") {
+        let user_primary = PathBuf::from(home)
+            .join(".local/share/backgrounds/subtract")
+            .join(primary);
+        if user_primary.is_file() {
+            return Some(user_primary.to_string_lossy().into_owned());
+        }
+    }
+    let sys_fallback = format!("/usr/share/backgrounds/subtract/{fallback}");
+    if Path::new(&sys_fallback).is_file() {
+        return Some(sys_fallback);
+    }
+    None
+}
+
+fn sync_gtk_theme_mode(is_dark: bool) {
+    let gtk_theme = if is_dark {
+        "MacTahoe-Dark"
+    } else {
+        "MacTahoe-Light"
+    };
+    let color_scheme = if is_dark {
+        "prefer-dark"
+    } else {
+        "prefer-light"
+    };
+    let config_home = env::var("XDG_CONFIG_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())).join(".config")
+        });
+    let data_home = env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".to_string()))
+                .join(".local/share")
+        });
+    let home_themes =
+        PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/tmp".to_string())).join(".themes");
+
+    let theme_root = [
+        PathBuf::from("/usr/share/themes"),
+        data_home.join("themes"),
+        home_themes,
+    ]
+    .into_iter()
+    .find(|r| r.join(gtk_theme).is_dir());
+
+    if let Some(root) = theme_root {
+        for gtkver in ["gtk-3.0", "gtk-4.0"] {
+            let dst_dir = config_home.join(gtkver);
+            let src_dir = root.join(gtk_theme).join(gtkver);
+            if dst_dir.join(".subtract-mactahoe").is_file() && src_dir.is_dir() {
+                for item in ["gtk.css", "gtk-dark.css", "assets", "windows-assets"] {
+                    let src = src_dir.join(item);
+                    let dst = dst_dir.join(item);
+                    if src.exists() {
+                        let _ = fs::remove_file(&dst).or_else(|_| fs::remove_dir_all(&dst));
+                        #[cfg(unix)]
+                        let _ = std::os::unix::fs::symlink(&src, &dst);
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = std::process::Command::new("gsettings")
+        .args(["set", "org.gnome.desktop.interface", "gtk-theme", gtk_theme])
+        .status();
+    let _ = std::process::Command::new("gsettings")
+        .args([
+            "set",
+            "org.gnome.desktop.interface",
+            "color-scheme",
+            color_scheme,
+        ])
+        .status();
+    let _ = std::process::Command::new("flatpak")
+        .args([
+            "override",
+            "--user",
+            &format!("--env=GTK_THEME={gtk_theme}"),
+        ])
+        .status();
 }
 
 impl SubtractState {
@@ -936,12 +1030,13 @@ impl SubtractState {
     }
 
     fn write_both_themes(&self, key: &str, val: &str) -> io::Result<()> {
+        // Write directly to CosmicTheme.{Light,Dark} rather than *.Builder so
+        // cosmic-settings-daemon does not trigger ThemeBuilder::build() and
+        // overwrite Subtract's transparent window dividers & dark glass borders.
         let root = config_root();
         for comp in [
             "com.system76.CosmicTheme.Light",
-            "com.system76.CosmicTheme.Light.Builder",
             "com.system76.CosmicTheme.Dark",
-            "com.system76.CosmicTheme.Dark.Builder",
         ] {
             write_ron_key(&root, comp, "v2", key, val)?;
         }
@@ -964,35 +1059,81 @@ impl SubtractState {
             "auto_switch",
             if self.auto_switch { "true" } else { "false" },
         )?;
+
+        // Keep GTK3/GTK4/libadwaita MacTahoe symlinks & gsettings synced with Paper/Stone
+        sync_gtk_theme_mode(self.is_dark);
+
         if self.sync_subtract_wallpaper {
-            let light_wp = "/usr/share/backgrounds/subtract/subtract-paper.png";
-            let dark_wp = "/usr/share/backgrounds/subtract/subtract-stone.png";
-            if Path::new(light_wp).is_file() {
+            let light_wp = resolve_subtract_wallpaper("foggy-light.jpg", "subtract-paper.png");
+            let dark_wp = resolve_subtract_wallpaper("foggy-dark.jpg", "subtract-stone.png");
+            if let Some(ref wp) = light_wp {
                 write_ron_key(
                     &root,
                     "com.system76.CosmicBackground.Light",
                     "v1",
                     "all",
-                    &format_wallpaper_ron(light_wp),
+                    &format_wallpaper_ron(wp),
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Light",
+                    "v1",
+                    "same-on-all",
+                    "true",
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Light",
+                    "v1",
+                    "backgrounds",
+                    "[]",
                 )?;
             }
-            if Path::new(dark_wp).is_file() {
+            if let Some(ref wp) = dark_wp {
                 write_ron_key(
                     &root,
                     "com.system76.CosmicBackground.Dark",
                     "v1",
                     "all",
-                    &format_wallpaper_ron(dark_wp),
+                    &format_wallpaper_ron(wp),
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Dark",
+                    "v1",
+                    "same-on-all",
+                    "true",
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Dark",
+                    "v1",
+                    "backgrounds",
+                    "[]",
                 )?;
             }
-            let active_wp = if self.is_dark { dark_wp } else { light_wp };
-            if Path::new(active_wp).is_file() {
+            let active_wp = if self.is_dark { &dark_wp } else { &light_wp };
+            if let Some(wp) = active_wp {
                 write_ron_key(
                     &root,
                     "com.system76.CosmicBackground",
                     "v1",
                     "all",
-                    &format_wallpaper_ron(active_wp),
+                    &format_wallpaper_ron(wp),
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground",
+                    "v1",
+                    "same-on-all",
+                    "true",
+                )?;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground",
+                    "v1",
+                    "backgrounds",
+                    "[]",
                 )?;
             }
         }
@@ -1071,39 +1212,18 @@ impl SubtractState {
             )?;
             write_ron_key(
                 &root,
-                "com.system76.CosmicTheme.Light.Builder",
-                "v2",
-                "icon_theme",
-                "\"MacTahoe-Glass-Light\"",
-            )?;
-            write_ron_key(
-                &root,
                 "com.system76.CosmicTheme.Dark",
-                "v2",
-                "icon_theme",
-                "\"MacTahoe-Glass-Dark\"",
-            )?;
-            write_ron_key(
-                &root,
-                "com.system76.CosmicTheme.Dark.Builder",
                 "v2",
                 "icon_theme",
                 "\"MacTahoe-Glass-Dark\"",
             )
         } else if self.icon_theme == "Subtract-Glass-Light" || self.icon_theme == "Subtract-Glass-Dark" {
-            let (t, b) = if self.is_dark {
-                (
-                    "com.system76.CosmicTheme.Dark",
-                    "com.system76.CosmicTheme.Dark.Builder",
-                )
+            let t = if self.is_dark {
+                "com.system76.CosmicTheme.Dark"
             } else {
-                (
-                    "com.system76.CosmicTheme.Light",
-                    "com.system76.CosmicTheme.Light.Builder",
-                )
+                "com.system76.CosmicTheme.Light"
             };
-            write_ron_key(&root, t, "v2", "icon_theme", &val)?;
-            write_ron_key(&root, b, "v2", "icon_theme", &val)
+            write_ron_key(&root, t, "v2", "icon_theme", &val)
         } else {
             self.write_both_themes("icon_theme", &val)
         }

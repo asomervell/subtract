@@ -124,6 +124,10 @@ if [[ -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop" ]] && \
    grep -q "^# Managed by subtract-apply$" "$CONFIG_HOME/autostart/subtract-session-sync.desktop"; then
   rm -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop"
 fi
+if [[ -f "$CONFIG_HOME/autostart/prlcc.desktop" ]] && \
+   grep -q "^# Managed by subtract-apply$" "$CONFIG_HOME/autostart/prlcc.desktop"; then
+  rm -f "$CONFIG_HOME/autostart/prlcc.desktop"
+fi
 
 # Remove Subtract-managed default cursor theme & XCURSOR environment overrides
 for default_theme in "$HOME/.icons/default/index.theme" "$DATA_HOME/icons/default/index.theme"; do

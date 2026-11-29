@@ -71,30 +71,129 @@ sync_button_layout() {
 
 sync_cursor_theme() {
   command -v gsettings >/dev/null 2>&1 || return 0
+  # Avoid custom XCURSOR_THEME on Parallels / virtio-gpu so host + guest pointers stay unified
+  local cur
+  cur="$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null || true)"
+  if [[ "$cur" == "'MacTahoe-cursors'" || "$cur" == "'MacTahoe-dark-cursors'" ]]; then
+    gsettings set org.gnome.desktop.interface cursor-theme 'Pop' 2>/dev/null || true
+  fi
+}
+
+sync_theme_mode() {
+  local mode_file="$CONFIG_HOME/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+  local is_dark="false"
+  if [[ -f "$mode_file" ]]; then
+    is_dark="$(tr -d '[:space:]' < "$mode_file" 2>/dev/null || echo false)"
+  fi
+
+  local gtk_theme="MacTahoe-Light"
+  local color_scheme="prefer-light"
+  local target_wp_name="foggy-light.jpg"
+  if [[ "$is_dark" == "true" ]]; then
+    gtk_theme="MacTahoe-Dark"
+    color_scheme="prefer-dark"
+    target_wp_name="foggy-dark.jpg"
+  fi
+
+  # 1. Keep GTK3/GTK4/libadwaita MacTahoe symlinks synced to Light/Dark so dark mode
+  #    apps (Ghostty, Chrome, etc.) get smoked dark glass instead of white light-mode rims.
   local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-  if [[ -d "/usr/share/icons/MacTahoe-cursors" || -d "$data_home/icons/MacTahoe-cursors" ]]; then
-    local cur
-    cur="$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null || true)"
-    if [[ "$cur" != "'MacTahoe-cursors'" ]]; then
-      gsettings set org.gnome.desktop.interface cursor-theme 'MacTahoe-cursors' 2>/dev/null || true
+  local theme_root=""
+  if [[ -d "/usr/share/themes/$gtk_theme" ]]; then
+    theme_root="/usr/share/themes"
+  elif [[ -d "$data_home/themes/$gtk_theme" ]]; then
+    theme_root="$data_home/themes"
+  elif [[ -d "$HOME/.themes/$gtk_theme" ]]; then
+    theme_root="$HOME/.themes"
+  fi
+
+  if [[ -n "$theme_root" ]]; then
+    for gtkver in gtk-3.0 gtk-4.0; do
+      if [[ -f "$CONFIG_HOME/$gtkver/.subtract-mactahoe" && -d "$theme_root/$gtk_theme/$gtkver" ]]; then
+        for item in gtk.css gtk-dark.css assets windows-assets; do
+          local src="$theme_root/$gtk_theme/$gtkver/$item"
+          local dst="$CONFIG_HOME/$gtkver/$item"
+          if [[ -e "$src" && "$(readlink -f "$dst" 2>/dev/null || true)" != "$(readlink -f "$src" 2>/dev/null || true)" ]]; then
+            rm -rf "$dst"
+            ln -s "$src" "$dst"
+          fi
+        done
+      fi
+    done
+  fi
+
+  if command -v gsettings >/dev/null 2>&1; then
+    local cur_gtk
+    cur_gtk="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null || true)"
+    if [[ "$cur_gtk" != "'$gtk_theme'" ]]; then
+      gsettings set org.gnome.desktop.interface gtk-theme "$gtk_theme" 2>/dev/null || true
+    fi
+  fi
+
+  if command -v flatpak >/dev/null 2>&1; then
+    flatpak override --user --env="GTK_THEME=${gtk_theme}" 2>/dev/null || true
+  fi
+
+  # 2. Repair CosmicTheme.Dark surfaces if cosmic-settings-daemon / ThemeBuilder clobbered
+  #    them with opaque grey outer dividers (#434342FF) or harsh white borders (#BEBEBCFF).
+  local dark_dir="$CONFIG_HOME/cosmic/com.system76.CosmicTheme.Dark/v2"
+  local src_dark=""
+  if [[ -d "$SCRIPT_DIR/../generated/cosmic/com.system76.CosmicTheme.Dark/v2" ]]; then
+    src_dark="$SCRIPT_DIR/../generated/cosmic/com.system76.CosmicTheme.Dark/v2"
+  elif [[ -d "/usr/share/subtract/cosmic/com.system76.CosmicTheme.Dark/v2" ]]; then
+    src_dark="/usr/share/subtract/cosmic/com.system76.CosmicTheme.Dark/v2"
+  fi
+  if [[ -n "$src_dark" && -f "$dark_dir/background" ]]; then
+    if grep -qE 'border: "#BEBEBC|divider: "#434342' "$dark_dir/background" 2>/dev/null; then
+      for key in background primary secondary transparent_background transparent_primary transparent_secondary button icon_button link_button list_button text_button; do
+        [[ -f "$src_dark/$key" ]] && cp -f "$src_dark/$key" "$dark_dir/$key"
+      done
+    fi
+  fi
+
+  # 3. Sync Subtract light/dark wallpaper when using Subtract wallpapers
+  local bg_all="$CONFIG_HOME/cosmic/com.system76.CosmicBackground/v1/all"
+  if [[ -f "$bg_all" ]] && grep -q '/backgrounds/subtract/' "$bg_all" 2>/dev/null; then
+    local wp_path=""
+    if [[ -f "/usr/share/backgrounds/subtract/$target_wp_name" ]]; then
+      wp_path="/usr/share/backgrounds/subtract/$target_wp_name"
+    elif [[ -f "$data_home/backgrounds/subtract/$target_wp_name" ]]; then
+      wp_path="$data_home/backgrounds/subtract/$target_wp_name"
+    fi
+    if [[ -n "$wp_path" ]] && ! grep -qF "$wp_path" "$bg_all" 2>/dev/null; then
+      cat > "$bg_all" <<EOF
+(
+    output: "all",
+    source: Path("${wp_path}"),
+    filter_by_theme: false,
+    rotation_frequency: 3600,
+    transition_duration: 500,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+EOF
     fi
   fi
 }
 
-# 1. Immediate HiDPI + button-layout + cursor pass
+# 1. Immediate HiDPI + button-layout + cursor + theme-mode pass
 run_hidpi
 sync_button_layout
 sync_cursor_theme
+sync_theme_mode
 
 # 2. Delayed passes to outlast cosmic-settings-daemon startup sync and Parallels prlcc
 (
   sleep 1.5
   sync_button_layout
   sync_cursor_theme
+  sync_theme_mode
   sleep 2.0
   run_hidpi
   sync_button_layout
   sync_cursor_theme
+  sync_theme_mode
 ) &
 
 # 3. Auto-snap Retina HiDPI whenever Parallels resizes the VM window / toggles fullscreen
@@ -109,9 +208,17 @@ if command -v udevadm >/dev/null 2>&1; then
   ) &
 fi
 
-# 4. Event-driven 0%-CPU monitor so cosmic-settings-daemon can never silently
-#    flip GTK/Chrome/Ghostty traffic lights back to the right side mid-session.
+# 4. Event-driven 0%-CPU monitors:
+#    - Keep GTK/Chrome/Ghostty traffic lights on the left
+#    - Keep GTK MacTahoe Light/Dark glass + wallpapers synced whenever color-scheme flips
 if command -v gsettings >/dev/null 2>&1; then
+  (
+    gsettings monitor org.gnome.desktop.interface color-scheme 2>/dev/null | while IFS= read -r _line; do
+      sleep 0.15
+      sync_theme_mode
+    done
+  ) &
+
   while IFS= read -r _line; do
     sync_button_layout
   done < <(gsettings monitor org.gnome.desktop.wm.preferences button-layout 2>/dev/null)

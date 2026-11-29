@@ -21,8 +21,8 @@
     "light": "MacTahoe-Glass-Light"
   },
   "cursors": {
-    "dark": "MacTahoe-cursors",
-    "light": "MacTahoe-cursors"
+    "dark": null,
+    "light": null
   },
   "frosted": {
     "strength": "High2",
@@ -76,7 +76,7 @@
     "clickfinger": true
   },
   "dock_favorites": [
-    "firefox",
+    "google-chrome",
     "com.system76.CosmicFiles",
     "com.system76.CosmicEdit",
     "com.mitchellh.ghostty",
@@ -96,9 +96,7 @@
     "plugins_left": [
       "com.system76.CosmicPanelWorkspacesButton"
     ],
-    "plugins_center": [
-      "com.system76.CosmicAppletTime"
-    ],
+    "plugins_center": [],
     "plugins_right": [
       "com.system76.CosmicAppletStatusArea",
       "com.system76.CosmicAppletAudio",
@@ -106,7 +104,8 @@
       "com.system76.CosmicAppletNetwork",
       "com.system76.CosmicAppletBattery",
       "com.system76.CosmicAppletNotifications",
-      "com.system76.CosmicAppletPower"
+      "com.system76.CosmicAppletPower",
+      "com.system76.CosmicAppletTime"
     ]
   },
   "dock": {
@@ -143,7 +142,7 @@
     "text": "#F6F5F0",
     "text_muted": "#9C9A95",
     "divider": "#2C2B29",
-    "border": "#3A3936",
+    "border": "#2E2D2B",
     "accent": "#F6F5F0",
     "accent_on": "#141413",
     "success": "#00C950",
