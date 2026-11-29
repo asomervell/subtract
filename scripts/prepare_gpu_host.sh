@@ -15,6 +15,16 @@ apt-get update -qq
 apt-get install -y --no-install-recommends ubuntu-drivers-common "linux-headers-$(uname -r)" mesa-utils ffmpeg python3-gi gir1.2-gtk-3.0
 # Let Ubuntu resolve the supported server driver instead of pinning an obsolete branch.
 ubuntu-drivers install --gpgpu
+# --gpgpu installs a headless compute stack. Add the matching EGL/GBM graphics,
+# NVENC/NVDEC libraries and nvidia-smi required by a remote desktop.
+branch=$(dpkg-query -W -f='${Package} ${db:Status-Status}\n' 'nvidia-headless-*' 2>/dev/null \
+  | sed -nE 's/^nvidia-headless-(no-dkms-)?([0-9]+(-server)?)(-open)? installed$/\2/p' \
+  | sort -Vu | tail -n 1)
+[[ -n "$branch" ]] || { echo 'Cannot identify the installed NVIDIA driver branch.' >&2; exit 1; }
+apt-get install -y --no-install-recommends \
+  "nvidia-utils-$branch" "libnvidia-gl-$branch" "libnvidia-extra-$branch" \
+  "libnvidia-encode-$branch" "libnvidia-decode-$branch" \
+  libnvidia-egl-wayland1
 printf '%s\n' 'nvidia_drm' > /etc/modules-load.d/subtract-gpu.conf
 printf '%s\n' 'options nvidia_drm modeset=1' > /etc/modprobe.d/subtract-gpu.conf
 usermod -aG video,render ubuntu
