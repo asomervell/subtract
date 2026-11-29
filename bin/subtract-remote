@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Configure an opt-in COSMIC desktop over VNC, accessible through an SSH tunnel."""
 import argparse
+import json
 import os
 from pathlib import Path
 import pwd
@@ -53,9 +54,10 @@ def private_write(path, text):
 
 def host_config(config, width, height, fps):
     entry = str(config / 'desktop.sh').replace('\\', '\\\\').replace('"', '\\"')
+    refresh = max(60, int(fps))
     return f'''# Managed by subtract-remote: transport host only, COSMIC is the desktop.
 xwayland disable
-output HEADLESS-1 mode {width}x{height}@{fps}Hz
+output HEADLESS-1 mode {width}x{height}@{refresh}Hz
 seat seat0 fallback true
 default_border none
 focus_follows_mouse no
@@ -63,6 +65,26 @@ mouse_warping none
 for_window [title="^Smithay$"] fullscreen enable, focus
 exec "{entry}"
 '''
+
+
+def resize_display(config, service, width, height, scale):
+    pid = run('systemctl', 'show', service, '--property=MainPID', '--value',
+              capture_output=True, text=True).stdout.strip()
+    if not pid.isdecimal() or int(pid) == 0:
+        raise SystemExit('Start the managed remote service before resizing it')
+    ipc = Path(f'/run/user/{os.getuid()}/sway-ipc.{os.getuid()}.{pid}.sock')
+    if not ipc.is_socket():
+        raise SystemExit('The managed native Wayland host socket is unavailable')
+    fps = int((config / 'fps').read_text().strip())
+    result = run('swaymsg', '-s', str(ipc), 'output', 'HEADLESS-1', 'mode',
+                 f'{width}x{height}@{max(60, fps)}Hz', capture_output=True, text=True)
+    if not all(reply.get('success') for reply in json.loads(result.stdout)):
+        raise SystemExit('The Wayland host rejected the requested display size')
+    private_write(config / 'scale', str(scale) + '\n')
+    private_write(config / 'host.conf', host_config(config, width, height, fps))
+    # The tracker reapplies scale after the nested window receives its configure.
+    print(f'Display resized live: {width}x{height} physical pixels, {scale}x scale, up to {fps} VNC fps.')
+    print('The desktop session and VNC password are preserved. The size is saved for future starts.')
 
 
 def add_shortcut(home):
@@ -86,7 +108,7 @@ def add_shortcut(home):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['setup', 'status', 'remove'])
+    parser.add_argument('action', choices=['setup', 'status', 'remove', 'resize'])
     parser.add_argument('--dry-run', action='store_true', help='print the unit without changing the system')
     parser.add_argument('--scale', type=int, choices=[1, 2], default=1, help='COSMIC integer display scale; use 2 with a Retina-capable viewer')
     parser.add_argument('--geometry', help='physical framebuffer pixels, for example 3024x1850 for a 1512x925 logical desktop at 2x')
@@ -113,6 +135,13 @@ def main():
         parser.error('Run as the intended desktop user, with sudo access, rather than as root')
     if args.action == 'status':
         return subprocess.run(['systemctl', '--no-pager', 'status', service]).returncode
+    if args.action == 'resize':
+        if not args.geometry:
+            parser.error('resize requires --geometry WIDTHxHEIGHT (physical pixels)')
+        if not unit.exists() or not unit.read_text().startswith('# Managed by subtract-remote\n'):
+            parser.error('No managed remote desktop unit exists for this user')
+        resize_display(config, service, *map(int, geometry.split('x')), args.scale)
+        return 0
     if args.action == 'remove':
         if not unit.exists() or not unit.read_text().startswith('# Managed by subtract-remote\n'):
             parser.error('No managed remote desktop unit exists for this user')

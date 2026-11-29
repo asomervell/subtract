@@ -21,12 +21,12 @@ class RemoteTest(unittest.TestCase):
 
     def test_hidpi_physical_geometry_is_used(self):
         config = remote.host_config(Path('/home/testuser/.config/subtract/remote'), '3024', '1850', 30)
-        self.assertIn('3024x1850@30Hz', config)
+        self.assertIn('3024x1850@60Hz', config)
         self.assertIn('xwayland disable', config)
 
     def test_update_rate_can_be_selected_without_changing_access(self):
         config = remote.host_config(Path('/home/testuser/.config/subtract/remote'), '1920', '1200', 24)
-        self.assertIn('1920x1200@24Hz', config)
+        self.assertIn('1920x1200@60Hz', config)
         self.assertNotIn('x11', config)
 
     def test_shortcut_preserves_existing_and_is_idempotent(self):

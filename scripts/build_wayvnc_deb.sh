@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Private WayVNC runtime: no replacement of Ubuntu's libraries or X11 server.
 set -euo pipefail
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+resize_patch="$script_dir/../patches/neatvnc-async-resize.patch"
+[[ -f "$resize_patch" ]] || resize_patch="$script_dir/patches/neatvnc-async-resize.patch"
+[[ -f "$resize_patch" ]] || { echo "Missing NeatVNC resize patch" >&2; exit 1; }
 INSTALL=0
 case "${1:-}" in
   --install) INSTALL=1 ;;
@@ -10,7 +14,7 @@ esac
 if [[ "$EUID" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 if [[ "$INSTALL" -eq 1 ]]; then
   "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    build-essential dpkg-dev meson ninja-build pkg-config curl ca-certificates \
+    build-essential dpkg-dev meson ninja-build pkg-config curl ca-certificates patch \
     libdrm-dev libpixman-1-dev libgnutls28-dev nettle-dev libgmp-dev libturbojpeg0-dev \
     libwayland-dev libxkbcommon-dev libjansson-dev zlib1g-dev
 fi
@@ -23,6 +27,9 @@ for spec in aml:1.0.0 neatvnc:1.0.4 wayvnc:0.10.2; do
   project=${spec%:*}
   version=${spec#*:}
   curl -fsSL --retry 3 "https://github.com/any1/$project/archive/refs/tags/v$version.tar.gz" | tar xz -C "$work"
+  if [[ "$project" == neatvnc ]]; then
+    patch -d "$work/$project-$version" -p1 < "$resize_patch"
+  fi
   options=()
   if [[ "$project" == neatvnc ]]; then
     options=(-Dh264=disabled -Dgbm=disabled -Djpeg=enabled -Dtls=enabled -Dnettle=enabled)
@@ -55,7 +62,7 @@ done
 arch=$(dpkg --print-architecture)
 cat > "$stage/DEBIAN/control" <<EOF
 Package: subtract-wayvnc
-Version: 0.10.2-1
+Version: 0.10.2-2
 Section: graphics
 Priority: optional
 Architecture: $arch
@@ -68,7 +75,7 @@ Description: Private native Wayland VNC runtime for Subtract
 EOF
 dist=${SUBTRACT_DIST_DIR:-"$HOME/.cache/subtract/wayvnc"}
 mkdir -p "$dist"
-deb="$dist/subtract-wayvnc_0.10.2-1_$arch.deb"
+deb="$dist/subtract-wayvnc_0.10.2-2_$arch.deb"
 dpkg-deb --root-owner-group --build "$stage" "$deb"
 if [[ "$INSTALL" -eq 1 ]]; then
   "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$deb"

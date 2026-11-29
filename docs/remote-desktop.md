@@ -77,12 +77,36 @@ output resizes. Match the physical framebuffer to the viewer's backing pixels. R
 to an arbitrary fractional window size can still soften text; the installer cannot
 force a remote client's rendering or compression settings.
 
-For **Screens 5**, edit the connection and select **Controls**. Compression can
-trade image quality for responsiveness; **Never** prioritizes sharpness and can
-increase traffic. Its High Performance/Retina display controls apply to compatible
+Change size and scale without restarting the desktop:
+
+```sh
+subtract-remote resize --geometry 3024x1986 --scale 2
+subtract-remote resize --geometry 1920x1200 --scale 1
+```
+
+Sizes are physical pixels; the helper saves the selection for subsequent starts.
+The virtual host refreshes at least 60 Hz independently of the VNC update cap,
+avoiding an extra frame delay when capture and rendering run at the same rate.
+The private runtime includes a NeatVNC compatibility patch: it acknowledges a
+client-driven resize after the framebuffer actually changes, and accepts the
+single-monitor IDs used by macOS viewers in full screen. This avoids the premature
+status 4 reply that causes TigerVNC to stop resizing. Use TigerVNC's `RemoteResize`
+option to follow its window size; the command above also works independently of
+client support. A viewer that sends logical rather than Retina pixel dimensions
+may still require an explicit size to retain the desired 2x desktop scale.
+Screens' High Performance dynamic/Retina controls require a macOS server.
+
+For **Screens 5**, edit the connection and select **Controls**. For responsiveness,
+set **Compression** to **Always On**, including when using a localhost SSH tunnel.
+**Never** prioritizes sharpness and can increase traffic. The High Performance/Retina
+display controls apply to compatible
 Mac servers, not this Linux VNC server. Start with the default 1920×1200 profile
 when latency matters. For a lossless TigerVNC connection, disable JPEG and automatic
 quality reduction (`NoJPEG=1 FullColor=1 AutoSelect=0`), and use a Retina-capable build.
+For faster TigerVNC updates, use Tight encoding, allow JPEG, and start with quality
+6 and compression level 1. The stock macOS 1.16.2 application declares
+`NSHighResolutionCapable=false`; increasing server resolution cannot fix that
+client's low-resolution backing surface.
 Neither turning up JPEG quality nor enlarging fonts can recover missing pixels.
 
 Sources: [Screens image quality settings](https://help.edovia.com/en/screens-5/features/images-quality)

@@ -87,6 +87,8 @@ mkdir -p "$STAGE/usr/share/${PKG_NAME}/remote"
 cp -a "$ROOT/remote/." "$STAGE/usr/share/${PKG_NAME}/remote/"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 install -m 0755 "$ROOT/scripts/build_wayvnc_deb.sh" "$STAGE/usr/share/${PKG_NAME}/build_wayvnc_deb.sh"
+mkdir -p "$STAGE/usr/share/${PKG_NAME}/patches"
+install -m 0644 "$ROOT/patches/neatvnc-async-resize.patch" "$STAGE/usr/share/${PKG_NAME}/patches/neatvnc-async-resize.patch"
 
 # 6b. Login autostart helper to keep Parallels 2x Retina HiDPI and macOS traffic lights persisted across reboots
 cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-session-sync.desktop" <<EOF

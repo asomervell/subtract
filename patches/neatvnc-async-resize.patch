@@ -1,0 +1,104 @@
+diff --git a/include/client.h b/include/client.h
+index d51ec87..fdae00f 100644
+--- a/include/client.h
++++ b/include/client.h
+@@ -85,6 +85,7 @@ struct nvnc_client {
+ 	size_t buffer_len;
+ 	uint8_t msg_buffer[MSG_BUFFER_SIZE];
+ 	struct nvnc_desktop_layout* known_layout;
++	struct nvnc_desktop_layout* pending_resize_layout;
+ 	struct cut_text cut_text;
+ 	uint32_t ext_clipboard_caps;
+ 	uint32_t ext_clipboard_max_unsolicited_text_size;
+diff --git a/src/server.c b/src/server.c
+index 2880f44..0e39dfb 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -219,6 +219,7 @@ static void client_close(struct nvnc_client* client)
+ 	encoder_unref(client->tight_encoder);
+ 	pixman_region_fini(&client->damage);
+ 	free(client->known_layout);
++	free(client->pending_resize_layout);
+ 	free(client->cut_text.buffer);
+ 	free(client);
+ }
+@@ -1935,6 +1936,13 @@ static enum rfb_resize_status check_desktop_layout(struct nvnc_client* client,
+ 		struct nvnc_display_layout* d = &layout->display_layouts[i];
+ 
+ 		d->display = nvnc__find_display_by_id(server, d->id);
++		/* A single virtual monitor may be assigned a client-local ID by
++		 * macOS viewers when entering full screen. Keep the host's ID. */
++		if (!d->display && server->n_displays == 1 &&
++				layout->n_display_layouts == 1) {
++			d->display = server->displays[0];
++			d->id = d->display->id;
++		}
+ 		if (!d->display) {
+ 			nvnc_log(NVNC_LOG_ERROR, "Unknown display id: %"PRIu32,
+ 					d->id);
+@@ -2014,6 +2022,36 @@ static void send_extended_desktop_size_rect(struct nvnc_client* client,
+ 		client_set_known_layout(client, layout);
+ }
+ 
++/* Complete asynchronous output changes using a standard RFB success reply.
++ * Status 4 (request forwarded) makes clients disable subsequent resizes. */
++static void finish_pending_resize(struct nvnc_client* client)
++{
++	if (!client->pending_resize_layout)
++		return;
++
++	uint16_t width, height;
++	calculate_desktop_extents(client->server, &width, &height);
++	struct nvnc_desktop_layout* actual =
++		build_desktop_layout(client->server, width, height);
++	if (!actual)
++		return;
++
++	if (nvnc_desktop_layout_eq(actual, client->pending_resize_layout)) {
++		struct rfb_server_fb_update_msg head = {
++			.type = RFB_SERVER_TO_CLIENT_FRAMEBUFFER_UPDATE,
++			.n_rects = htons(1),
++		};
++		stream_write(client->net_stream, &head, sizeof(head));
++		send_extended_desktop_size_rect(client, actual,
++			RFB_RESIZE_INITIATOR_THIS_CLIENT, RFB_RESIZE_STATUS_SUCCESS);
++		pixman_region_union_rect(&client->damage, &client->damage, 0, 0,
++			actual->width, actual->height);
++		free(client->pending_resize_layout);
++		client->pending_resize_layout = NULL;
++	}
++	free(actual);
++}
++
+ static int on_client_set_desktop_size_event(struct nvnc_client* client)
+ {
+ 	struct rfb_client_set_desktop_size_event_msg* msg =
+@@ -2037,6 +2075,12 @@ static int on_client_set_desktop_size_event(struct nvnc_client* client)
+ 	assert(layout);
+ 
+ 	enum rfb_resize_status status = check_desktop_layout(client, layout);
++	if (status == RFB_RESIZE_STATUS_REQUEST_FORWARDED) {
++		free(client->pending_resize_layout);
++		client->pending_resize_layout = layout;
++		finish_pending_resize(client);
++		return sizeof(*msg) + n_screens * sizeof(struct rfb_screen);
++	}
+ 
+ 	nvnc_log(NVNC_LOG_DEBUG, "Client requested resize to %"PRIu16"x%"PRIu16", result: %d",
+ 			width, height, status);
+@@ -2975,10 +3019,13 @@ void nvnc__damage_region(struct nvnc* self, const struct pixman_region16* damage
+ {
+ 	struct nvnc_client* client;
+ 
+-	LIST_FOREACH(client, &self->clients, link)
+-		if (client->net_stream->state != STREAM_STATE_CLOSED)
++	LIST_FOREACH(client, &self->clients, link) {
++		if (client->net_stream->state != STREAM_STATE_CLOSED) {
++			finish_pending_resize(client);
+ 			pixman_region_union(&client->damage, &client->damage,
+ 					(struct pixman_region16*)damage);
++		}
++	}
+ 
+ 	LIST_FOREACH(client, &self->clients, link)
+ 		process_fb_update_requests(client);
