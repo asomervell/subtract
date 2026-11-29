@@ -154,6 +154,21 @@ def main():
         run('bash', str(builder), '--install')
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
     config.chmod(0o700)
+    legacy = active and ('tigervnc' in unit.read_text()
+                         or 'WINIT_UNIX_BACKEND=x11' in (config / 'session.sh').read_text())
+    if legacy:
+        print('Stopping the managed X11 remote session to migrate to Wayland.', flush=True)
+        run('sudo', 'systemctl', 'stop', service)
+        active = False
+    # A virtual cloud display must remain available after a viewer disconnects.
+    idle = home / '.config/cosmic/com.system76.CosmicIdle/v1'
+    idle.mkdir(parents=True, exist_ok=True)
+    for key in ('screen_off_time', 'suspend_on_ac_time', 'suspend_on_battery_time'):
+        path = idle / key
+        backup = path.with_suffix('.before-subtract-remote')
+        if path.exists() and not backup.exists():
+            shutil.copy2(path, backup)
+        path.write_text('None\n')
     (config / 'scale').write_text(str(args.scale) + '\n')
     for source in support.iterdir():
         if source.suffix in ('.sh', '.py'):

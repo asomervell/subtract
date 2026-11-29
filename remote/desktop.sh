@@ -17,15 +17,21 @@ fps=$(cat "$config/fps")
 # Create the native virtual input devices before COSMIC maps its first window.
 /opt/subtract/wayvnc/bin/wayvnc --config "$config/wayvnc.conf" --max-fps "$fps" &
 vnc_pid=$!
+tracker_pid=
+sync_pid=
 cleanup() {
     kill "$vnc_pid" 2>/dev/null || true
+    [ -z "$tracker_pid" ] || kill "$tracker_pid" 2>/dev/null || true
+    [ -z "$sync_pid" ] || kill "$sync_pid" 2>/dev/null || true
     swaymsg -s "$SUBTRACT_HOST_SWAYSOCK" exit >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 sleep 1
 kill -0 "$vnc_pid"
 python3 "$config/track-display.py" &
+tracker_pid=$!
 python3 "$config/sync-environment.py" &
+sync_pid=$!
 /usr/bin/start-cosmic --in-login-shell &
 cosmic_pid=$!
 echo "$cosmic_pid" > "$config/session.pid"

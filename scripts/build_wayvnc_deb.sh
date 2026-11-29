@@ -61,7 +61,7 @@ Priority: optional
 Architecture: $arch
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
-Depends: libc6, libpixman-1-0, libwayland-client0, libxkbcommon0, libjansson4, zlib1g, libturbojpeg0, libgnutls30t64, libnettle8t64, libhogweed6t64, libgmp10
+Depends: libc6, libpixman-1-0, libwayland-client0, libxkbcommon0, libjansson4, zlib1g, libturbojpeg0 | libturbojpeg, libgnutls30t64, libnettle8t64, libhogweed6t64, libgmp10
 Description: Private native Wayland VNC runtime for Subtract
  WayVNC 0.10.2, NeatVNC 1.0.4 and AML 1.0.0 under /opt/subtract/wayvnc.
  Does not replace distribution libraries. Listen on loopback behind SSH.

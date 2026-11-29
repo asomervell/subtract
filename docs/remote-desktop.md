@@ -52,6 +52,9 @@ preferences. `subtract-revert` remains a theme rollback and does not unexpectedl
 disconnect remote access. Re-running setup preserves the VNC password and existing
 custom shortcuts. Changes to the startup scripts take effect on the next service
 restart. Do not restart while you have unsaved work.
+Upgrading a managed X11 remote session stops it and starts the native Wayland
+replacement. Save work before upgrading. The dedicated remote profile disables
+display sleep and automatic suspend, preserving previous values in backup files.
 
 ## HiDPI and sharp text
 

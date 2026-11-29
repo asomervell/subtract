@@ -20,6 +20,8 @@ def main():
     last = None
     config = Path(__file__).parent
     while True:
+        if not Path(os.environ['SUBTRACT_HOST_SWAYSOCK']).exists():
+            return
         try:
             result = subprocess.run(['swaymsg', '-s', os.environ['SUBTRACT_HOST_SWAYSOCK'],
                                      '-t', 'get_outputs', '-r'], check=True,
@@ -36,9 +38,11 @@ def main():
                     if last is None:
                         # Prime the nested window through native Wayland IPC.
                         for command in ('[title="^Smithay$"] focus',
-                                        'seat seat0 cursor set 16 16'):
+                                        'seat seat0 cursor set 16 16',
+                                        'seat seat0 cursor set 17 16'):
                             subprocess.run(['swaymsg', '-s', os.environ['SUBTRACT_HOST_SWAYSOCK'], command],
                                            capture_output=True, timeout=5)
+                            time.sleep(0.1)
                     last = state
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
