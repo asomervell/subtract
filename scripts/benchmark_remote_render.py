@@ -9,6 +9,8 @@ import time
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--seconds', type=int, default=20)
 parser.add_argument('--require-gpu', action='store_true')
+parser.add_argument('--window-stress', action='store_true',
+                    help='Repeatedly maximize/restore a native window to expose redraw failures')
 args = parser.parse_args()
 if not 5 <= args.seconds <= 300:
     parser.error('--seconds must be between 5 and 300')
@@ -31,7 +33,10 @@ area.set_use_es(True)
 area.set_required_version(3, 0)
 window = Gtk.Window(title='Subtract render benchmark')
 window.add(area)
-window.fullscreen()
+if args.window_stress:
+    window.set_default_size(900, 600)
+else:
+    window.fullscreen()
 state = {'frames': 0, 'total': 0, 'reported': False, 'failed': False}
 start = last = time.monotonic()
 
@@ -56,7 +61,7 @@ def render(widget, context):
     gl.glClearColor(.08, .09, .11, 1)
     gl.glClear(0x00004000)
     # A scrolling grid changes many regions without measuring CPU text drawing.
-    offset = int((time.monotonic() - start) * 480) % 256
+    offset = 0 if args.window_stress else int((time.monotonic() - start) * 480) % 256
     gl.glEnable(0x0C11)
     for x in range(-256, width, 256):
         gl.glScissor(x + offset, 0, 128, height)
@@ -83,6 +88,18 @@ area.connect('render', render)
 area.add_tick_callback(tick)
 window.connect('destroy', Gtk.main_quit)
 window.show_all()
+if args.window_stress:
+    resize_state = {'index': 0}
+
+    def resize_tick():
+        if resize_state['index'] % 2:
+            window.unmaximize()
+        else:
+            window.maximize()
+        resize_state['index'] += 1
+        return True
+
+    GLib.timeout_add(600, resize_tick)
 GLib.timeout_add_seconds(args.seconds, lambda: (Gtk.main_quit(), False)[1])
 Gtk.main()
 error = area.get_error()

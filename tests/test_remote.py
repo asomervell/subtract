@@ -18,8 +18,36 @@ renderer_spec = importlib.util.spec_from_loader(renderer_loader.name, renderer_l
 renderer = importlib.util.module_from_spec(renderer_spec)
 renderer_loader.exec_module(renderer)
 
+theme_loader = importlib.machinery.SourceFileLoader(
+    'remote_theme', str(Path(__file__).parents[1] / 'remote/configure-theme.py'))
+theme_spec = importlib.util.spec_from_loader(theme_loader.name, theme_loader)
+theme = importlib.util.module_from_spec(theme_spec)
+theme_loader.exec_module(theme)
+
 
 class RemoteTest(unittest.TestCase):
+    def test_remote_blur_override_preserves_originals_and_theme_colors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            paths = []
+            for mode in ('Dark', 'Light', 'Dark.Builder', 'Light.Builder'):
+                folder = config / 'cosmic' / f'com.system76.CosmicTheme.{mode}' / 'v2'
+                folder.mkdir(parents=True)
+                path = folder / 'frosted_windows'
+                path.write_text('true\n')
+                (folder / 'accent').write_text('custom accent\n')
+                paths.append(path)
+            theme.configure_theme(config)
+            for path in paths:
+                self.assertEqual(path.read_text(), 'false\n')
+                self.assertEqual(path.with_name(path.name + '.before-subtract-remote').read_text(), 'true\n')
+                self.assertEqual((path.parent / 'accent').read_text(), 'custom accent\n')
+                path.write_text('true\n')
+            theme.configure_theme(config)
+            for path in paths:
+                self.assertEqual(path.read_text(), 'false\n')
+                self.assertEqual(path.with_name(path.name + '.before-subtract-remote').read_text(), 'true\n')
+
     def test_existing_profiles_keep_software_rendering(self):
         with tempfile.TemporaryDirectory() as directory:
             env = renderer.renderer_environment(Path(directory), {}, 'host')

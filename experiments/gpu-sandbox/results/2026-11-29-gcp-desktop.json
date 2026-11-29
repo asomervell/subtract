@@ -1,0 +1,48 @@
+{
+  "scope": "One complete GPU desktop and delivered video; not sandbox density or a security-isolation test",
+  "host": {
+    "provider": "GCP",
+    "region": "Oregon",
+    "machine": "n1-standard-4",
+    "gpu": "NVIDIA Tesla T4",
+    "os": "Ubuntu 26.04 Minimal amd64"
+  },
+  "desktop": {
+    "stack": "Native Wayland COSMIC nested in headless Sway; Xwayland disabled",
+    "renderer": "Tesla T4/PCIe/SSE2",
+    "physical_pixels": [3024, 1986],
+    "scale": 2,
+    "application_draw_fps": "Approximately 60"
+  },
+  "stream": {
+    "capture": "Sunshine wlr-screencopy",
+    "encoder": "NVIDIA H.264 NVENC",
+    "transport": "Direct Tailscale UDP",
+    "client": "Moonlight 6.2.0 on Apple M5 Pro; VideoToolbox hardware decode; Metal display renderer",
+    "observed_display_fps": "Approximately 60",
+    "observed_rtt_ms": 24,
+    "latest_overlay_network_and_jitter_drops_percent": 0
+  },
+  "flicker_regression": {
+    "workload": "Native GTK GL window repeatedly maximizes/restores over other applications",
+    "host_capture_before_fix": {"frames": 829, "missing_window_frames": 95},
+    "fresh_session_blur_on_control": {"sampled_client_frames": 240, "missing_window_frames": 25},
+    "fresh_session_blur_off": {"sampled_client_frames": 240, "missing_window_frames": 0},
+    "final_persistent_profile": {
+      "applications": "Ghostty, COSMIC Terminal, native GTK GL stress window",
+      "sampled_client_frames": 1440,
+      "approximate_sample_duration_seconds": 62,
+      "missing_window_frames": 0,
+      "broken_grid_frames": 0,
+      "distinct_detected_window_bounds": 116,
+      "sampling": "Mac application screenshots at approximately 23 Hz; not every 60 Hz video frame"
+    },
+    "fix": "Disable frosted-glass effects in remote Light/Dark themes and their builders before COSMIC starts",
+    "diagnostic_cleanup": "Removed the experimental EGL wrapper and restored the original GPU renderer"
+  },
+  "limitations": [
+    "Short workload validation does not establish indefinite stability",
+    "Input-to-display latency was not instrumented",
+    "120/240 FPS, automatic resizing and complete GPU sandbox density remain unvalidated"
+  ]
+}

@@ -28,6 +28,17 @@ This is a responsiveness-first profile for CPU-rendered cloud instances without
 a GPU. `--fps=15|24|30|60` selects another update cap. The remote profile preserves
 the dock's auto-hide preference rather than forcing it to remain visible.
 
+Remote startup disables COSMIC frosted-glass effects in both Light/Dark themes
+and their builders. On the T4 GPU validation desktop, overlapping windows flashed
+out during maximize/restore with these effects enabled. Disabling blur retained
+GPU rendering and hardware video encoding while eliminating that failure in the
+recorded workload. Original values are saved beside the theme entries with a
+`.before-subtract-remote` suffix. Other theme colors and geometry are preserved.
+For a native redraw stress workload, run
+`python3 scripts/benchmark_remote_render.py --require-gpu --window-stress --seconds 90`
+from inside the desktop, with another application open behind it. Judge delivered
+frames separately from the application's draw-callback counter.
+
 Forward TCP 5901 through SSH:
 
 ```sh

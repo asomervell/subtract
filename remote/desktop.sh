@@ -5,6 +5,7 @@ config="$HOME/.config/subtract/remote"
 if [ "${SUBTRACT_DESKTOP_RENDER_READY:-}" != 1 ]; then
     exec python3 "$config/render-environment.py" desktop "$config/desktop.sh"
 fi
+python3 "$config/configure-theme.py"
 export SUBTRACT_HOST_SWAYSOCK="$SWAYSOCK"
 export DISPLAY= XAUTHORITY= COSMIC_BACKEND=winit WINIT_UNIX_BACKEND=wayland
 export COSMIC_DISABLE_XWAYLAND=1 WGPU_BACKEND=gl
