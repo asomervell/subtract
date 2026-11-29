@@ -6,6 +6,8 @@ on:
     paths:
       - "site/**"
       - "install.sh"
+      - "aws-minimal.sh"
+      - "aws-user-data.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -28,11 +30,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Assemble site output (including install.sh)
+      - name: Assemble site output (including bootstrap scripts)
         run: |
           mkdir -p _site
           cp -a site/. _site/
-          cp -f install.sh _site/install.sh
+          for script in install.sh aws-minimal.sh aws-user-data.sh; do bash -n "$script"; done
+          cp -f install.sh aws-minimal.sh aws-user-data.sh _site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

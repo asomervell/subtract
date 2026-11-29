@@ -38,6 +38,7 @@ subtract-apply
 
 ```bash
 subtract-revert
+```
 
 ### Headless servers and VNC
 
@@ -60,9 +61,32 @@ is pinned in `scripts/build_icons_deb.sh`, and its license is included in the pa
 
 ### AWS first-boot setup
 
-Paste [the EC2 user-data example](examples/aws-user-data.sh) into **Advanced details
-→ User data** when launching an Ubuntu instance. It installs Subtract and the remote
-desktop as `ubuntu` during the first boot. Use `cloud-init status --wait` to check
+Launch Ubuntu **26.04 LTS Minimal ARM64** with Subtract using the AWS CLI:
+
+```bash
+curl -fsSL https://subtractos.com/aws-minimal.sh -o aws-minimal.sh
+bash aws-minimal.sh YOUR_KEY_PAIR YOUR_SUBNET_ID YOUR_SECURITY_GROUP_ID --region us-west-2
+```
+
+From a repository checkout, just run `bash aws-minimal.sh` with the same arguments.
+The [launcher](aws-minimal.sh) uses a local [user-data script](aws-user-data.sh)
+when available, or downloads it from `https://subtractos.com/aws-user-data.sh`.
+Both scripts are published with the website by the Pages workflow.
+
+Install and configure the AWS CLI first. Choose an existing key pair, a public
+subnet with internet access, and a security group allowing TCP 22 from your IP.
+The defaults are one `m7g.large` (2 vCPU, 8 GiB RAM), a 32 GiB encrypted gp3 root
+disk, and required IMDSv2. Extra arguments are passed through to
+`aws ec2 run-instances`, so you can append `--profile YOUR_PROFILE` or `--dry-run`.
+AWS dry-run checks launch permissions without creating an instance; it returns a
+`DryRunOperation` error on success and does not test first-boot installation.
+An actual launch creates billable EC2/EBS resources. The AMI tracks Canonical's
+current stable minimal image for this release.
+
+Alternatively, paste [aws-user-data.sh](aws-user-data.sh) into **Advanced details
+→ User data** when launching an Ubuntu instance yourself. It installs Subtract
+and the remote desktop as `ubuntu` during the first boot. Use
+`sudo cloud-init status --wait` over SSH to check
 completion; AWS reachability checks can pass before installation finishes. Logs are
 in `/var/log/cloud-init-output.log`, and success creates
 `/var/lib/subtract-bootstrap.complete`.
@@ -70,8 +94,8 @@ in `/var/log/cloud-init-output.log`, and success creates
 Choose an SSH key pair and restrict TCP 22 to your IP. Retrieve the generated VNC
 password over SSH, then use the tunnel shown in the remote desktop instructions.
 This bootstrap tracks the published installer; bake a tested AMI when you need
-faster or repeatable fleet launches.
-```
+faster or repeatable fleet launches. VNC stays on localhost; do not open TCP 5901
+to the internet.
 
 Your original `~/.config/cosmic` is automatically backed up on first apply (`~/.config/subtract-backups/initial`) and restored cleanly on revert. Removing the package (`sudo apt remove subtract`) restores all system-level defaults too.
 

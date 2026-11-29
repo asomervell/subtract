@@ -1,5 +1,6 @@
 #!/bin/bash
-# EC2 Ubuntu 26.04/24.04: paste into Advanced details > User data at launch.
+# EC2 Ubuntu 26.04/24.04 (including Minimal): run by cloud-init as root.
+# Pass via aws-minimal.sh or paste into Advanced details > User data at launch.
 # Requires the remote-enabled Subtract release (v0.4.2 or newer) to be published.
 # Select your SSH key pair and allow TCP 22 from your IP in the security group.
 # VNC stays on loopback; do not add a public TCP 5901 rule.
@@ -12,7 +13,7 @@ getent passwd ubuntu >/dev/null || {
 }
 
 apt-get update -qq
-apt-get -o DPkg::Lock::Timeout=300 install -y ca-certificates curl sudo
+apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl sudo
 install -d -m 0755 /opt/subtract-bootstrap
 curl --fail --location --retry 5 --retry-delay 5 \
     https://subtractos.com/install.sh \
