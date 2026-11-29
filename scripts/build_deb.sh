@@ -15,12 +15,17 @@ mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/share/${PKG_NAME}/cosmic" \
   "$STAGE/usr/share/${PKG_NAME}/ghostty" \
+  "$STAGE/usr/share/${PKG_NAME}/applications" \
+  "$STAGE/usr/share/${PKG_NAME}/branding" \
   "$STAGE/usr/share/backgrounds/${PKG_NAME}" \
   "$STAGE/usr/share/icons" \
+  "$STAGE/usr/share/pixmaps/faces" \
+  "$STAGE/usr/share/plymouth/themes/${PKG_NAME}" \
   "$STAGE/usr/share/cosmic" \
   "$STAGE/usr/share/cosmic-layouts/$LAYOUT_ID" \
   "$STAGE/usr/bin" \
   "$STAGE/etc/environment.d" \
+  "$STAGE/etc/systemd/system/cosmic-greeter.service.d" \
   "$STAGE/etc/xdg/autostart" \
   "$STAGE/etc/skel/.config/cosmic" \
   "$STAGE/etc/skel/.config/ghostty" \
@@ -29,12 +34,27 @@ mkdir -p \
 # 1. Higher-priority system defaults (zero conflicts with Pop!_OS packages)
 cp -a "$ROOT/generated/cosmic/." "$STAGE/usr/share/${PKG_NAME}/cosmic/"
 cp -a "$ROOT/generated/ghostty/." "$STAGE/usr/share/${PKG_NAME}/ghostty/"
+cp -a "$ROOT/generated/applications/." "$STAGE/usr/share/${PKG_NAME}/applications/"
+cp -a "$ROOT/generated/branding/." "$STAGE/usr/share/${PKG_NAME}/branding/"
 
-# 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers
+# 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers (+ branded login variants)
 cp -a "$ROOT/generated/wallpapers/." "$STAGE/usr/share/backgrounds/${PKG_NAME}/"
 
-# 1c. Translucent Liquid Glass icon themes (Light monochrome, Dark monochrome, Color)
+# 1c. Translucent Liquid Glass icon themes + canonical hicolor solid thick dash symbolic icon
 cp -a "$ROOT/generated/icons/." "$STAGE/usr/share/icons/"
+
+# 1d. Subtract Plymouth boot/load/LUKS theme & login screen avatars
+cp -a "$ROOT/generated/plymouth/${PKG_NAME}/." "$STAGE/usr/share/plymouth/themes/${PKG_NAME}/"
+install -m 0644 "$ROOT/generated/branding/subtract-avatar-stone.png" "$STAGE/usr/share/pixmaps/faces/subtract-stone.png"
+install -m 0644 "$ROOT/generated/branding/subtract-avatar-paper.png" "$STAGE/usr/share/pixmaps/faces/subtract-paper.png"
+
+# 1e. Ensure cosmic-greeter sees /usr/share/subtract in XDG_DATA_DIRS
+cat > "$STAGE/etc/systemd/system/cosmic-greeter.service.d/90-${PKG_NAME}.conf" <<EOF
+# Managed by subtract
+[Service]
+Environment=XDG_DATA_DIRS=/usr/share/${PKG_NAME}:/usr/local/share:/usr/share
+EOF
+chmod 0644 "$STAGE/etc/systemd/system/cosmic-greeter.service.d/90-${PKG_NAME}.conf"
 
 # 2. Native COSMIC Theme Bundles (Subtract Dark & Subtract Light)
 cp -a "$ROOT/generated/theme-bundles/." "$STAGE/usr/share/cosmic/"
@@ -59,6 +79,7 @@ install -m 0755 "$ROOT/bin/${PKG_NAME}-hidpi" "$STAGE/usr/bin/${PKG_NAME}-hidpi"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-session-sync" "$STAGE/usr/bin/${PKG_NAME}-session-sync"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-icons-install" "$STAGE/usr/bin/${PKG_NAME}-icons-install"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-gtk-install" "$STAGE/usr/bin/${PKG_NAME}-gtk-install"
+install -m 0755 "$ROOT/bin/${PKG_NAME}-branding" "$STAGE/usr/bin/${PKG_NAME}-branding"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 
 # 6b. Login autostart helper to keep Parallels 2x Retina HiDPI and macOS traffic lights persisted across reboots
@@ -110,20 +131,38 @@ if [ "$1" = "configure" ] && [ "$(dpkg --print-architecture)" = "arm64" ]; then
   fi
 fi
 
-# Refresh icon caches for Subtract Glass icon themes
+# Refresh icon caches for Subtract Glass icon themes & hicolor
 if [ "$1" = "configure" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
-  for t in Subtract-Glass-Light Subtract-Glass-Dark Subtract-Glass-Color; do
+  for t in Subtract-Glass-Light Subtract-Glass-Dark Subtract-Glass-Color hicolor; do
     [ -d "/usr/share/icons/$t" ] && gtk-update-icon-cache -f -q "/usr/share/icons/$t" 2>/dev/null || true
   done
+fi
+
+# Register Subtract Plymouth boot/load theme and sync cosmic-greeter branding
+if [ "$1" = "configure" ] && [ -x /usr/bin/subtract-branding ]; then
+  /usr/bin/subtract-branding --apply || true
 fi
 
 echo "Subtract installed!"
 echo "  - New users receive Subtract defaults automatically."
 echo "  - Existing users can run: subtract-apply"
+echo "  - Boot & login branding:  subtract-branding --status"
 echo "  - Parallels 2x Retina:    subtract-hidpi (also runs automatically at login)"
 echo "  - To roll back anytime:   subtract-revert"
 EOF
 chmod 0755 "$STAGE/DEBIAN/postinst"
+
+cat > "$STAGE/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+  if [ -x /usr/bin/subtract-branding ]; then
+    /usr/bin/subtract-branding --revert || true
+  fi
+fi
+EOF
+chmod 0755 "$STAGE/DEBIAN/prerm"
 
 cat > "$STAGE/DEBIAN/postrm" <<'EOF'
 #!/bin/sh

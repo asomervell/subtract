@@ -177,6 +177,11 @@ fi
 echo "==> Applying Subtract to your desktop..."
 subtract-apply
 
+if command -v subtract-branding >/dev/null 2>&1; then
+  echo "==> Syncing Subtract boot/load screen and login screen branding..."
+  sudo subtract-branding --apply --user "$(id -un)" || true
+fi
+
 echo ""
 echo "Subtract is installed!"
 if [[ "$INSTALLED_COSMIC_FRESH" -eq 1 ]]; then

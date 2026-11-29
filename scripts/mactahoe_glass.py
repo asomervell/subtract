@@ -30,9 +30,6 @@ COSMIC_SYMLINKS: dict[str, str] = {
     "com.system76.CosmicAppLibrary.svg": "view-app-grid.svg",
     "com.system76.CosmicPanelAppButton.svg": "view-app-grid.svg",
     "com.system76.CosmicLauncher.svg": "view-app-grid.svg",
-    "com.system76.CosmicWorkspaces.svg": "workspace-switcher.svg",
-    "com.system76.CosmicPanelWorkspacesButton.svg": "workspace-switcher.svg",
-    "com.system76.CosmicAppletWorkspaces.svg": "workspace-switcher.svg",
     "com.system76.CosmicAppletMinimize.svg": "minimizeall.svg",
     "com.system76.CosmicScreenshot.svg": "applets-screenshooter.svg",
     "com.system76.CosmicPlayer.svg": "video-player.svg",
@@ -329,6 +326,51 @@ Type=Scalable
                 transformed = transform_svg_text(svg_text, mode)
                 dst_path.write_text(transformed, encoding="utf-8")
                 files_written += 1
+
+    # Install canonical Subtract solid thick dash & distributor emblems into the glass variant
+    apps_out = dest_dir / "apps" / "scalable"
+    apps_out.mkdir(parents=True, exist_ok=True)
+    dash_fg = "#F6F5F0" if mode == "dark" else "#181817"
+    dash_sym = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">\n'
+        '  <rect x="1.5" y="6.75" width="13" height="2.5" rx="0.85" fill="#181817"/>\n'
+        "</svg>\n"
+    )
+    dash_full = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">\n'
+        f'  <rect x="6" y="27" width="52" height="10" rx="3.2" fill="{dash_fg}"/>\n'
+        "</svg>\n"
+    )
+    emblem_bg, emblem_rim = ("#141413", "#3A3936") if mode == "dark" else ("#F7F6F2", "#D6D4CC")
+    emblem_svg = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">\n'
+        f'  <rect x="5" y="5" width="54" height="54" rx="15" fill="{emblem_bg}" stroke="{emblem_rim}" stroke-width="1.5"/>\n'
+        f'  <rect x="16" y="28.9" width="32" height="6.2" rx="2.0" fill="{dash_fg}"/>\n'
+        "</svg>\n"
+    )
+    (apps_out / "subtract-dash-symbolic.svg").write_text(dash_sym, encoding="utf-8")
+    for name in (
+        "com.system76.CosmicWorkspaces.svg",
+        "com.system76.CosmicPanelWorkspacesButton.svg",
+        "com.system76.CosmicAppletWorkspaces.svg",
+    ):
+        p = apps_out / name
+        if p.exists() or p.is_symlink():
+            p.unlink()
+        p.write_text(dash_full, encoding="utf-8")
+    for name in (
+        "distributor-logo.svg",
+        "distributor-logo-pop-os.svg",
+        "distributor-logo-ubuntu.svg",
+        "distributor-logo-subtract.svg",
+    ):
+        p = apps_out / name
+        if p.exists() or p.is_symlink():
+            p.unlink()
+        p.write_text(emblem_svg, encoding="utf-8")
 
     return files_written, links_written
 

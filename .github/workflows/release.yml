@@ -30,6 +30,7 @@ jobs:
           bash -n bin/subtract-revert
           bash -n bin/subtract-hidpi
           bash -n bin/subtract-session-sync
+          bash -n bin/subtract-branding
           bash -n scripts/build_deb.sh
           bash -n scripts/build_settings_deb.sh
           bash -n install.sh
@@ -38,6 +39,7 @@ jobs:
         run: |
           make deb
           sh -n build/deb/*/DEBIAN/postinst
+          sh -n build/deb/*/DEBIAN/prerm
           sh -n build/deb/*/DEBIAN/postrm
           dpkg-deb --info dist/subtract_*_all.deb
 

@@ -45,8 +45,23 @@ if [[ -f "$BACKUP_ROOT/gsettings.orig" ]] && command -v gsettings >/dev/null 2>&
   [[ -n "${button_layout:-}" ]] && gsettings set org.gnome.desktop.wm.preferences button-layout "$button_layout" 2>/dev/null || true
 fi
 
-# Revert Subtract-managed Chrome launcher override if present
+# Revert Subtract-managed Chrome & Workspaces launcher overrides if present
 USER_APP_DIR="$DATA_HOME/applications"
+USER_WS_DESKTOP="$USER_APP_DIR/com.system76.CosmicWorkspaces.desktop"
+if [[ -f "$BACKUP_ROOT/com.system76.CosmicWorkspaces.desktop.orig" ]]; then
+  echo "Restoring original CosmicWorkspaces desktop entry ..."
+  mkdir -p "$USER_APP_DIR"
+  mv "$BACKUP_ROOT/com.system76.CosmicWorkspaces.desktop.orig" "$USER_WS_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+elif [[ -f "$USER_WS_DESKTOP" ]] && grep -q "^# Managed by subtract-apply$" "$USER_WS_DESKTOP"; then
+  echo "Removing Subtract top-left Workspaces icon override ..."
+  rm -f "$USER_WS_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+fi
+rm -f \
+  "$DATA_HOME/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg" \
+  "$DATA_HOME/icons/hicolor/scalable/actions/subtract-dash-symbolic.svg"
+
 USER_CHROME_DESKTOP="$USER_APP_DIR/google-chrome.desktop"
 if [[ -f "$BACKUP_ROOT/google-chrome.desktop.orig" ]]; then
   echo "Restoring original Google Chrome launcher override ..."

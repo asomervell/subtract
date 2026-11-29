@@ -13,10 +13,10 @@ TARGET_DIR="$CONFIG_HOME/cosmic"
 BACKUP_ROOT="$CONFIG_HOME/subtract-backups"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -d "/usr/share/subtract/cosmic" ]]; then
-  SRC_DIR="/usr/share/subtract/cosmic"
-elif [[ -d "$SCRIPT_DIR/../generated/cosmic" ]]; then
+if [[ -d "$SCRIPT_DIR/../generated/cosmic" ]]; then
   SRC_DIR="$SCRIPT_DIR/../generated/cosmic"
+elif [[ -d "/usr/share/subtract/cosmic" ]]; then
+  SRC_DIR="/usr/share/subtract/cosmic"
 else
   echo "Error: Could not find Subtract configs. Run 'make build' first." >&2
   exit 1
@@ -45,12 +45,58 @@ fi
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
+# 0a. Install canonical Subtract solid thick dash symbolic icon & Workspaces top-left override
+ICON_SRC_HICOLOR=""
+if [[ -f "$SCRIPT_DIR/../generated/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg" ]]; then
+  ICON_SRC_HICOLOR="$SCRIPT_DIR/../generated/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg"
+elif [[ -f "/usr/share/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg" ]]; then
+  ICON_SRC_HICOLOR="/usr/share/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg"
+fi
+
+if [[ -n "$ICON_SRC_HICOLOR" ]]; then
+  mkdir -p "$DATA_HOME/icons/hicolor/scalable/apps" "$DATA_HOME/icons/hicolor/scalable/actions"
+  install -m 0644 "$ICON_SRC_HICOLOR" "$DATA_HOME/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg"
+  install -m 0644 "$ICON_SRC_HICOLOR" "$DATA_HOME/icons/hicolor/scalable/actions/subtract-dash-symbolic.svg"
+  # Also mirror into any existing user-installed MacTahoe-Glass / Subtract-Glass themes
+  for theme_dir in "$DATA_HOME/icons/MacTahoe-Glass-Light" "$DATA_HOME/icons/MacTahoe-Glass-Dark"; do
+    if [[ -d "$theme_dir/apps/scalable" ]]; then
+      install -m 0644 "$ICON_SRC_HICOLOR" "$theme_dir/apps/scalable/subtract-dash-symbolic.svg"
+    fi
+  done
+  for theme_dir in "$DATA_HOME/icons/Subtract-Glass-Light" "$DATA_HOME/icons/Subtract-Glass-Dark" "$DATA_HOME/icons/Subtract-Glass-Color"; do
+    if [[ -d "$theme_dir/scalable/apps" ]]; then
+      install -m 0644 "$ICON_SRC_HICOLOR" "$theme_dir/scalable/apps/subtract-dash-symbolic.svg"
+    fi
+  done
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -q "$DATA_HOME/icons/hicolor" 2>/dev/null || true
+fi
+
+WS_DESKTOP_SRC=""
+if [[ -f "$SCRIPT_DIR/../generated/applications/com.system76.CosmicWorkspaces.desktop" ]]; then
+  WS_DESKTOP_SRC="$SCRIPT_DIR/../generated/applications/com.system76.CosmicWorkspaces.desktop"
+elif [[ -f "/usr/share/subtract/applications/com.system76.CosmicWorkspaces.desktop" ]]; then
+  WS_DESKTOP_SRC="/usr/share/subtract/applications/com.system76.CosmicWorkspaces.desktop"
+fi
+
+USER_APP_DIR="$DATA_HOME/applications"
+USER_WS_DESKTOP="$USER_APP_DIR/com.system76.CosmicWorkspaces.desktop"
+if [[ -n "$WS_DESKTOP_SRC" ]]; then
+  mkdir -p "$USER_APP_DIR"
+  if [[ -f "$USER_WS_DESKTOP" ]] && \
+     ! grep -q "^# Managed by subtract-apply$" "$USER_WS_DESKTOP" && \
+     [[ ! -f "$BACKUP_ROOT/com.system76.CosmicWorkspaces.desktop.orig" ]]; then
+    cp -a "$USER_WS_DESKTOP" "$BACKUP_ROOT/com.system76.CosmicWorkspaces.desktop.orig"
+  fi
+  install -m 0644 "$WS_DESKTOP_SRC" "$USER_WS_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+fi
+
 # 0b. Install Subtract Ghostty themes (Paper & Stone) and default Ghostty config
 GHOSTTY_SRC_DIR=""
-if [[ -d "/usr/share/subtract/ghostty" ]]; then
-  GHOSTTY_SRC_DIR="/usr/share/subtract/ghostty"
-elif [[ -d "$SCRIPT_DIR/../generated/ghostty" ]]; then
+if [[ -d "$SCRIPT_DIR/../generated/ghostty" ]]; then
   GHOSTTY_SRC_DIR="$SCRIPT_DIR/../generated/ghostty"
+elif [[ -d "/usr/share/subtract/ghostty" ]]; then
+  GHOSTTY_SRC_DIR="/usr/share/subtract/ghostty"
 fi
 
 if [[ -n "$GHOSTTY_SRC_DIR" ]]; then

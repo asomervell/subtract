@@ -17,6 +17,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+import build_branding
 import build_icons
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -741,6 +742,19 @@ def write_panel_configs(base_dir: Path, cfg: dict[str, Any], layout_mode: bool =
     emit_entry("com.system76.CosmicPanel.Panel", "Panel", "Top", panel, has_wings=True)
     emit_entry("com.system76.CosmicPanel.Dock", "Dock", "Bottom", dock, has_wings=False)
 
+    # Render the top-left Workspaces button as the Subtract solid thick dash icon (no text)
+    write_text(
+        base_dir / "com.system76.CosmicPanelButton/v1/configs",
+        '{\n'
+        '    "Panel": (\n'
+        '        force_presentation: Some(Icon),\n'
+        '    ),\n'
+        '    "Dock": (\n'
+        '        force_presentation: Some(Icon),\n'
+        '    ),\n'
+        '}\n',
+    )
+
 
 # ---------------------------------------------------------------------------
 # Icon preview collector
@@ -811,6 +825,24 @@ def svg_data_uri(path: Path) -> str:
 def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -> None:
     paper_uri = "data:image/png;base64," + base64.b64encode(paper_wp.read_bytes()).decode("ascii")
     stone_uri = "data:image/png;base64," + base64.b64encode(stone_wp.read_bytes()).decode("ascii")
+    stone_branded_p = WALLPAPERS_DIR / "subtract-stone-branded.png"
+    stone_branded_uri = (
+        "data:image/png;base64," + base64.b64encode(stone_branded_p.read_bytes()).decode("ascii")
+        if stone_branded_p.is_file()
+        else stone_uri
+    )
+    ply_dash_p = GEN_DIR / "plymouth/subtract/throbber-0030.png"
+    ply_dash_uri = (
+        "data:image/png;base64," + base64.b64encode(ply_dash_p.read_bytes()).decode("ascii")
+        if ply_dash_p.is_file()
+        else ""
+    )
+    avatar_stone_p = GEN_DIR / "branding/subtract-avatar-stone.png"
+    avatar_stone_uri = (
+        "data:image/png;base64," + base64.b64encode(avatar_stone_p.read_bytes()).decode("ascii")
+        if avatar_stone_p.is_file()
+        else ""
+    )
     icons_root = Path("/usr/share/icons")
     user_icons_root = Path.home() / ".local" / "share" / "icons"
     theme_cards = []
@@ -1062,7 +1094,7 @@ def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -
       </div>
       <div class="desktop-stage" id="stage">
         <div class="top-bar" id="top-bar">
-          <span>Workspaces</span>
+          <span title="Workspaces (Subtract)" style="display:inline-flex;align-items:center;"><svg width="16" height="16" viewBox="0 0 16 16" aria-label="Subtract"><rect x="1.5" y="6.75" width="13" height="2.5" rx="0.85" fill="currentColor"/></svg></span>
           <span>Sat Nov 28 · 5:00 PM</span>
           <span>Wi-Fi · Vol · 100%</span>
         </div>
@@ -1089,6 +1121,29 @@ def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -
         </div>
       </div>
       <div class="controls" id="controls"></div>
+    </div>
+
+    <div class="card">
+      <h2>Unified Subtract Branding — Boot, Load &amp; Login Screens</h2>
+      <p class="muted">Icon-only solid dash emblem across the OS boot/load screen, <code>cosmic-greeter</code> login screen, and top-left desktop bar — zero text clutter.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:14px;">
+        <div style="background:#141413;border:1px solid #2C2B29;border-radius:14px;height:260px;display:flex;align-items:center;justify-content:center;padding:22px;">
+          <img src="{ply_dash_uri}" alt="Subtract loading dash" style="width:72px;height:20px;object-fit:contain;" />
+        </div>
+        <div style="background-image:url('{stone_branded_uri}');background-size:cover;background-position:center;border:1px solid #2C2B29;border-radius:14px;height:260px;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;position:relative;">
+          <div style="display:flex;align-items:center;gap:24px;padding:18px 24px;border-radius:16px;background:rgba(26,26,25,0.72);backdrop-filter:blur(28px);-webkit-backdrop-filter:blur(28px);border:1px solid rgba(255,255,255,0.10);color:#F6F5F0;">
+            <div>
+              <div style="font-size:24px;font-weight:500;letter-spacing:-0.03em;">8:05 PM</div>
+              <div style="font-size:11px;color:#9C9A95;">Sat, Nov 28</div>
+            </div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:6px;">
+              <img src="{avatar_stone_uri}" alt="Subtract avatar" style="width:46px;height:46px;border-radius:999px;" />
+              <div style="font-size:12px;font-weight:500;">Andrew</div>
+              <div style="width:110px;height:22px;border-radius:7px;background:#292826;border:1px solid #3A3936;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="card">
@@ -1418,6 +1473,9 @@ def main() -> None:
     # 7b. Generate Subtract Glass Light / Dark / Color icon themes
     build_icons.generate_all_icon_themes(ICONS_DIR)
 
+    # 7b-2. Generate unified Subtract branding (solid thick dash icons, Plymouth load/LUKS theme, login avatars & backdrops)
+    build_branding.generate_all_branding(GEN_DIR, cfg, paper_wp, stone_wp)
+
     # 7c. Generate Ghostty Subtract Paper & Stone themes + default config
     dark = cfg["dark"]
     light = cfg["light"]
@@ -1501,6 +1559,7 @@ def main() -> None:
     print(f"Generated Subtract Layout preset in {layout_root}")
     print(f"Generated Subtract Wallpapers in {WALLPAPERS_DIR}")
     print(f"Generated Subtract Glass Icon Themes in {ICONS_DIR}")
+    print(f"Generated Subtract Branding (Plymouth, Greeter, Dash Icons) in {GEN_DIR / 'plymouth'} & {GEN_DIR / 'branding'}")
     print(f"Generated Subtract Ghostty Themes in {GHOSTTY_DIR}")
     print(f"Generated interactive preview at {PREVIEW_PATH}")
 

@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Subtract System Branding Manager (Boot/Load Plymouth + Login Screen cosmic-greeter)
+#
+# Usage:
+#   sudo subtract-branding [--apply] [--user <name>] [--mode stone|paper] [--skip-initramfs]
+#   sudo subtract-branding --revert [--user <name>] [--skip-initramfs]
+#   subtract-branding --status
+
+ACTION="apply"
+TARGET_USER="${SUDO_USER:-$(id -un)}"
+AVATAR_MODE="auto"
+SKIP_INITRAMFS=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --apply) ACTION="apply"; shift ;;
+    --revert) ACTION="revert"; shift ;;
+    --status) ACTION="status"; shift ;;
+    --user) TARGET_USER="${2:-$TARGET_USER}"; shift 2 ;;
+    --mode) AVATAR_MODE="${2:-auto}"; shift 2 ;;
+    --skip-initramfs) SKIP_INITRAMFS=1; shift ;;
+    -h|--help)
+      cat <<'EOF'
+Usage:
+  sudo subtract-branding --apply [--user <name>] [--mode auto|stone|paper] [--skip-initramfs]
+  sudo subtract-branding --revert [--user <name>] [--skip-initramfs]
+  subtract-branding --status
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_GEN="$SCRIPT_DIR/../generated"
+
+PLYMOUTH_DEST="/usr/share/plymouth/themes/subtract"
+PLYMOUTH_FILE="$PLYMOUTH_DEST/subtract.plymouth"
+FACES_DIR="/usr/share/pixmaps/faces"
+GREETER_DROPIN_DIR="/etc/systemd/system/cosmic-greeter.service.d"
+GREETER_DROPIN="$GREETER_DROPIN_DIR/90-subtract.conf"
+GREETER_HOME="/var/lib/cosmic-greeter"
+BACKUP_ROOT="/var/lib/subtract/backups"
+
+if [[ "$ACTION" == "status" ]]; then
+  echo "=== Subtract Branding Status ==="
+  if command -v update-alternatives >/dev/null 2>&1; then
+    echo "Plymouth default: $(readlink -f /etc/alternatives/default.plymouth 2>/dev/null || echo 'unset')"
+  fi
+  if [[ -f "$GREETER_DROPIN" ]]; then
+    echo "Greeter systemd drop-in: active ($GREETER_DROPIN)"
+  else
+    echo "Greeter systemd drop-in: not installed"
+  fi
+  if [[ -f "$GREETER_HOME/.config/cosmic/.subtract-managed" ]]; then
+    echo "Greeter COSMIC config: Subtract-branded"
+  else
+    echo "Greeter COSMIC config: stock"
+  fi
+  if [[ -f "$BACKUP_ROOT/accountsservice/${TARGET_USER}.orig" ]]; then
+    echo "Login avatar ($TARGET_USER): Subtract solid dash (original backed up)"
+  else
+    echo "Login avatar ($TARGET_USER): stock / custom"
+  fi
+  exit 0
+fi
+
+if [[ "$EUID" -ne 0 ]]; then
+  echo "Error: subtract-branding --${ACTION} must be run with sudo/root." >&2
+  exit 1
+fi
+
+refresh_initramfs() {
+  if [[ "$SKIP_INITRAMFS" -eq 1 ]]; then
+    return 0
+  fi
+  if command -v update-initramfs >/dev/null 2>&1; then
+    echo "==> Updating initramfs so Plymouth boot/decryption screen activates on next boot..."
+    update-initramfs -u || true
+  fi
+}
+
+if [[ "$ACTION" == "revert" ]]; then
+  echo "==> Reverting Subtract boot & login screen branding..."
+
+  if command -v update-alternatives >/dev/null 2>&1 && [[ -e "$PLYMOUTH_FILE" || -n "$(update-alternatives --query default.plymouth 2>/dev/null | grep -F "$PLYMOUTH_FILE" || true)" ]]; then
+    update-alternatives --remove default.plymouth "$PLYMOUTH_FILE" >/dev/null 2>&1 || true
+    update-alternatives --auto default.plymouth >/dev/null 2>&1 || true
+  fi
+
+  if [[ -f "$GREETER_DROPIN" ]]; then
+    rm -f "$GREETER_DROPIN"
+    rmdir "$GREETER_DROPIN_DIR" 2>/dev/null || true
+    command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload 2>/dev/null || true
+  fi
+
+  if [[ -f "$GREETER_HOME/.config/cosmic/.subtract-managed" ]]; then
+    rm -rf "$GREETER_HOME/.config/cosmic" "$GREETER_HOME/.local/state/cosmic"
+  fi
+
+  # Restore any backed-up AccountsService user avatars
+  if [[ -d "$BACKUP_ROOT/accountsservice" ]]; then
+    for orig in "$BACKUP_ROOT/accountsservice"/*.orig; do
+      [[ -e "$orig" ]] || continue
+      uname="$(basename "$orig" .orig)"
+      if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" && "$uname" != "$TARGET_USER" ]]; then
+        continue
+      fi
+      echo "Restoring original login avatar for $uname ..."
+      mv -f "$orig" "/var/lib/AccountsService/icons/$uname"
+      chmod 0644 "/var/lib/AccountsService/icons/$uname" 2>/dev/null || true
+    done
+    for marker in "$BACKUP_ROOT/accountsservice"/*.none; do
+      [[ -e "$marker" ]] || continue
+      uname="$(basename "$marker" .none)"
+      if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" && "$uname" != "$TARGET_USER" ]]; then
+        continue
+      fi
+      rm -f "/var/lib/AccountsService/icons/$uname" "$marker"
+    done
+  fi
+
+  refresh_initramfs
+  echo "Done! Stock Pop!_OS boot & login branding restored."
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# APPLY: Boot/Load Plymouth + Login Screen (cosmic-greeter) + Avatars
+# ---------------------------------------------------------------------------
+echo "==> Applying Subtract boot/load & login screen branding..."
+
+# 1. Install Plymouth theme from repo if running from source (deb already installs it)
+if [[ ! -f "$PLYMOUTH_FILE" && -d "$REPO_GEN/plymouth/subtract" ]]; then
+  mkdir -p "$PLYMOUTH_DEST"
+  cp -a "$REPO_GEN/plymouth/subtract/." "$PLYMOUTH_DEST/"
+fi
+
+# Also ensure Subtract wallpapers, icons & desktop overrides exist system-wide when run from source
+if [[ -d "$REPO_GEN/wallpapers" ]]; then
+  mkdir -p /usr/share/backgrounds/subtract
+  cp -a "$REPO_GEN/wallpapers/." /usr/share/backgrounds/subtract/
+fi
+if [[ -d "$REPO_GEN/icons/hicolor" ]]; then
+  cp -a "$REPO_GEN/icons/hicolor/." /usr/share/icons/hicolor/
+  command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -q /usr/share/icons/hicolor 2>/dev/null || true
+fi
+if [[ -d "$REPO_GEN/applications" ]]; then
+  mkdir -p /usr/share/subtract/applications
+  cp -a "$REPO_GEN/applications/." /usr/share/subtract/applications/
+fi
+if [[ -d "$REPO_GEN/cosmic" && ! -d "/usr/share/subtract/cosmic" ]]; then
+  mkdir -p /usr/share/subtract/cosmic
+  cp -a "$REPO_GEN/cosmic/." /usr/share/subtract/cosmic/
+fi
+
+# 2. Register & activate Subtract Plymouth boot/load/LUKS theme (priority 250 > pop-basic 200)
+if [[ -f "$PLYMOUTH_FILE" ]] && command -v update-alternatives >/dev/null 2>&1; then
+  echo "==> Activating Subtract Plymouth boot & LUKS theme..."
+  update-alternatives --install \
+    /usr/share/plymouth/themes/default.plymouth \
+    default.plymouth \
+    "$PLYMOUTH_FILE" \
+    250 >/dev/null
+  update-alternatives --set default.plymouth "$PLYMOUTH_FILE" >/dev/null
+fi
+
+# 3. Install Subtract solid-dash login avatars to /usr/share/pixmaps/faces/
+SRC_BRANDING=""
+if [[ -d "/usr/share/subtract/branding" ]]; then
+  SRC_BRANDING="/usr/share/subtract/branding"
+elif [[ -d "$REPO_GEN/branding" ]]; then
+  SRC_BRANDING="$REPO_GEN/branding"
+fi
+
+if [[ -n "$SRC_BRANDING" ]]; then
+  mkdir -p "$FACES_DIR"
+  [[ -f "$SRC_BRANDING/subtract-avatar-stone.png" ]] && install -m 0644 "$SRC_BRANDING/subtract-avatar-stone.png" "$FACES_DIR/subtract-stone.png"
+  [[ -f "$SRC_BRANDING/subtract-avatar-paper.png" ]] && install -m 0644 "$SRC_BRANDING/subtract-avatar-paper.png" "$FACES_DIR/subtract-paper.png"
+fi
+
+# 4. Configure cosmic-greeter systemd environment & fallback Subtract Stone theme/backdrop
+if [[ -d /etc/systemd/system ]]; then
+  mkdir -p "$GREETER_DROPIN_DIR"
+  cat > "$GREETER_DROPIN" <<'EOF'
+# Managed by subtract-branding
+[Service]
+Environment=XDG_DATA_DIRS=/usr/share/subtract:/usr/local/share:/usr/share
+EOF
+  chmod 0644 "$GREETER_DROPIN"
+  command -v systemctl >/dev/null 2>&1 && systemctl daemon-reload 2>/dev/null || true
+fi
+
+if id -u cosmic-greeter >/dev/null 2>&1 && [[ -d "$GREETER_HOME" ]]; then
+  echo "==> Syncing Subtract theme & backdrop to cosmic-greeter..."
+  SRC_COSMIC="/usr/share/subtract/cosmic"
+  [[ ! -d "$SRC_COSMIC" && -d "$REPO_GEN/cosmic" ]] && SRC_COSMIC="$REPO_GEN/cosmic"
+  if [[ -d "$SRC_COSMIC" ]]; then
+    mkdir -p "$GREETER_HOME/.config/cosmic" "$GREETER_HOME/.local/state/cosmic/com.system76.CosmicBackground/v1"
+    cp -a "$SRC_COSMIC/." "$GREETER_HOME/.config/cosmic/"
+    # Default greeter pre-selection screen to Subtract Stone so Plymouth (#141413) -> Login is zero-flash
+    printf 'true\n' > "$GREETER_HOME/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+    cat > "$GREETER_HOME/.config/cosmic/com.system76.CosmicBackground/v1/all" <<'EOF'
+(
+    output: "all",
+    source: Path("/usr/share/backgrounds/subtract/subtract-stone-branded.png"),
+    filter_by_theme: false,
+    rotation_frequency: 3600,
+    transition_duration: 500,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+EOF
+    touch "$GREETER_HOME/.config/cosmic/.subtract-managed"
+    chown -R cosmic-greeter:cosmic-greeter "$GREETER_HOME/.config" "$GREETER_HOME/.local"
+  fi
+fi
+
+# 5. Apply Subtract solid-dash login avatar for the target user (with clean one-time backup)
+if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]] && id -u "$TARGET_USER" >/dev/null 2>&1; then
+  USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+  CHOSEN_MODE="$AVATAR_MODE"
+  if [[ "$CHOSEN_MODE" == "auto" ]]; then
+    MODE_FILE="$USER_HOME/.config/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+    if [[ -f "$MODE_FILE" ]] && [[ "$(tr -d '[:space:]' < "$MODE_FILE")" == "false" ]]; then
+      CHOSEN_MODE="paper"
+    else
+      CHOSEN_MODE="stone"
+    fi
+  fi
+
+  AVATAR_SRC="$FACES_DIR/subtract-${CHOSEN_MODE}.png"
+  if [[ -f "$AVATAR_SRC" && -d "/var/lib/AccountsService/icons" ]]; then
+    mkdir -p "$BACKUP_ROOT/accountsservice"
+    ACCT_ICON="/var/lib/AccountsService/icons/$TARGET_USER"
+    if [[ ! -f "$BACKUP_ROOT/accountsservice/${TARGET_USER}.orig" && ! -f "$BACKUP_ROOT/accountsservice/${TARGET_USER}.none" ]]; then
+      if [[ -f "$ACCT_ICON" ]]; then
+        cp -a "$ACCT_ICON" "$BACKUP_ROOT/accountsservice/${TARGET_USER}.orig"
+      else
+        touch "$BACKUP_ROOT/accountsservice/${TARGET_USER}.none"
+      fi
+    fi
+    echo "==> Setting Subtract solid-dash login avatar ($CHOSEN_MODE) for $TARGET_USER..."
+    install -m 0644 "$AVATAR_SRC" "$ACCT_ICON"
+  fi
+fi
+
+refresh_initramfs
+echo "Done! Subtract boot/load screen and login screen branding are active."

@@ -1,4 +1,4 @@
-.PHONY: build deb apply revert settings settings-deb install-settings-user clean
+.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user clean
 
 build:
 	python3 scripts/build_configs.py
@@ -11,6 +11,12 @@ apply: build
 
 revert:
 	bash bin/subtract-revert
+
+branding: build
+	sudo bash bin/subtract-branding --apply
+
+revert-branding:
+	sudo bash bin/subtract-branding --revert
 
 settings:
 	@if [ -f "$$HOME/.cargo/env" ]; then . "$$HOME/.cargo/env"; fi && cd settings && cargo build --release
