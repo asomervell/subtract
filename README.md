@@ -90,6 +90,8 @@ and the remote desktop as `ubuntu` during the first boot. Use
 completion; AWS reachability checks can pass before installation finishes. Logs are
 in `/var/log/cloud-init-output.log`, and success creates
 `/var/lib/subtract-bootstrap.complete`.
+On official EC2 images, the bootstrap uses the existing regional Ubuntu mirror
+for the security suite as well, preserving Ubuntu archive signature verification.
 
 Choose an SSH key pair and restrict TCP 22 to your IP. Retrieve the generated VNC
 password over SSH, then use the tunnel shown in the remote desktop instructions.

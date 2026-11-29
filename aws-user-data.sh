@@ -12,7 +12,18 @@ getent passwd ubuntu >/dev/null || {
     exit 1
 }
 
-apt-get update -qq
+# EC2's official regional mirror also carries the security suite. Keep all
+# suites on it so first boot does not depend on a second mirror being reachable.
+# The suite names and Ubuntu archive signature verification remain unchanged.
+sources=/etc/apt/sources.list.d/ubuntu.sources
+if [[ -f "$sources" ]]; then
+    regional_mirror="$(sed -nE 's|^URIs: (https?://[a-z0-9-]+\.ec2\.archive\.ubuntu\.com/ubuntu)/?$|\1|p' "$sources" | head -n 1)"
+    if [[ -n "$regional_mirror" ]]; then
+        sed -i -E "s|^URIs: https?://security\.ubuntu\.com/ubuntu/?$|URIs: $regional_mirror|" "$sources"
+    fi
+fi
+
+apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update -qq
 apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends ca-certificates curl sudo
 install -d -m 0755 /opt/subtract-bootstrap
 curl --fail --location --retry 5 --retry-delay 5 \
