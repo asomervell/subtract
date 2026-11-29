@@ -87,13 +87,12 @@ subtract-remote resize --geometry 1920x1200 --scale 1
 Sizes are physical pixels; the helper saves the selection for subsequent starts.
 The virtual host refreshes at least 60 Hz independently of the VNC update cap,
 avoiding an extra frame delay when capture and rendering run at the same rate.
-The private runtime includes a NeatVNC compatibility patch: it acknowledges a
-client-driven resize after the framebuffer actually changes, and accepts the
-single-monitor IDs used by macOS viewers in full screen. This avoids the premature
-status 4 reply that causes TigerVNC to stop resizing. Use TigerVNC's `RemoteResize`
-option to follow its window size; the command above also works independently of
-client support. A viewer that sends logical rather than Retina pixel dimensions
-may still require an explicit size to retain the desired 2x desktop scale.
+The private runtime acknowledges a client-driven resize after the framebuffer
+actually changes, using the standard RFB success status. A viewer must advertise
+ExtendedDesktopSize and send SetDesktopSize for automatic window following.
+The command above also works independently of client resize requests. A viewer
+that sends logical rather than Retina pixel dimensions may still require an
+explicit size to retain the desired 2x desktop scale.
 Screens' High Performance dynamic/Retina controls require a macOS server.
 
 For **Screens 5**, edit the connection and select **Controls**. For responsiveness,

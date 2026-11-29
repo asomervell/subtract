@@ -11,7 +11,7 @@ index d51ec87..fdae00f 100644
  	uint32_t ext_clipboard_caps;
  	uint32_t ext_clipboard_max_unsolicited_text_size;
 diff --git a/src/server.c b/src/server.c
-index 2880f44..e6a8cfa 100644
+index 2880f44..4fdcb15 100644
 --- a/src/server.c
 +++ b/src/server.c
 @@ -219,6 +219,7 @@ static void client_close(struct nvnc_client* client)
@@ -22,21 +22,7 @@ index 2880f44..e6a8cfa 100644
  	free(client->cut_text.buffer);
  	free(client);
  }
-@@ -1935,6 +1936,13 @@ static enum rfb_resize_status check_desktop_layout(struct nvnc_client* client,
- 		struct nvnc_display_layout* d = &layout->display_layouts[i];
- 
- 		d->display = nvnc__find_display_by_id(server, d->id);
-+		/* A single virtual monitor may be assigned a client-local ID by
-+		 * macOS viewers when entering full screen. Keep the host's ID. */
-+		if (!d->display && server->n_displays == 1 &&
-+				layout->n_display_layouts == 1) {
-+			d->display = server->displays[0];
-+			d->id = d->display->id;
-+		}
- 		if (!d->display) {
- 			nvnc_log(NVNC_LOG_ERROR, "Unknown display id: %"PRIu32,
- 					d->id);
-@@ -2014,6 +2022,36 @@ static void send_extended_desktop_size_rect(struct nvnc_client* client,
+@@ -2014,6 +2015,36 @@ static void send_extended_desktop_size_rect(struct nvnc_client* client,
  		client_set_known_layout(client, layout);
  }
  
@@ -73,7 +59,7 @@ index 2880f44..e6a8cfa 100644
  static int on_client_set_desktop_size_event(struct nvnc_client* client)
  {
  	struct rfb_client_set_desktop_size_event_msg* msg =
-@@ -2037,6 +2075,12 @@ static int on_client_set_desktop_size_event(struct nvnc_client* client)
+@@ -2037,6 +2068,12 @@ static int on_client_set_desktop_size_event(struct nvnc_client* client)
  	assert(layout);
  
  	enum rfb_resize_status status = check_desktop_layout(client, layout);
@@ -86,7 +72,7 @@ index 2880f44..e6a8cfa 100644
  
  	nvnc_log(NVNC_LOG_DEBUG, "Client requested resize to %"PRIu16"x%"PRIu16", result: %d",
  			width, height, status);
-@@ -2975,10 +3019,13 @@ void nvnc__damage_region(struct nvnc* self, const struct pixman_region16* damage
+@@ -2975,10 +3012,13 @@ void nvnc__damage_region(struct nvnc* self, const struct pixman_region16* damage
  {
  	struct nvnc_client* client;
  
