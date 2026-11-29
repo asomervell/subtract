@@ -27,6 +27,7 @@ BUNDLES_DIR = GEN_DIR / "theme-bundles"
 LAYOUT_DIR = GEN_DIR / "layout"
 WALLPAPERS_DIR = GEN_DIR / "wallpapers"
 ICONS_DIR = GEN_DIR / "icons"
+GHOSTTY_DIR = GEN_DIR / "ghostty"
 PREVIEW_PATH = ROOT / "preview.html"
 
 
@@ -1416,6 +1417,82 @@ def main() -> None:
     # 7b. Generate Subtract Glass Light / Dark / Color icon themes
     build_icons.generate_all_icon_themes(ICONS_DIR)
 
+    # 7c. Generate Ghostty Subtract Paper & Stone themes + default config
+    dark = cfg["dark"]
+    light = cfg["light"]
+    write_text(
+        GHOSTTY_DIR / "themes/subtract-dark",
+        (
+            "# Subtract Stone (Dark)\n"
+            f"background = {dark['bg']}\n"
+            f"foreground = {dark['text']}\n\n"
+            f"cursor-color = {dark['accent']}\n"
+            f"cursor-text = {dark['accent_on']}\n\n"
+            f"selection-background = {dark['divider']}\n"
+            f"selection-foreground = {dark['text']}\n\n"
+            f"palette = 0={dark['primary']}\n"
+            "palette = 1=#E5535B\n"
+            "palette = 2=#38B764\n"
+            "palette = 3=#D99B4E\n"
+            "palette = 4=#7B8FA1\n"
+            "palette = 5=#A78BFA\n"
+            "palette = 6=#6FA39C\n"
+            f"palette = 7={light['border']}\n\n"
+            f"palette = 8={light['text_muted']}\n"
+            f"palette = 9={dark['destructive']}\n"
+            "palette = 10=#4DD17A\n"
+            "palette = 11=#E8B268\n"
+            "palette = 12=#9FB0C3\n"
+            "palette = 13=#C4B5FD\n"
+            "palette = 14=#8EBDB7\n"
+            f"palette = 15={dark['text']}\n"
+        ),
+    )
+    write_text(
+        GHOSTTY_DIR / "themes/subtract-light",
+        (
+            "# Subtract Paper (Light)\n"
+            f"background = {light['bg']}\n"
+            f"foreground = {light['text']}\n\n"
+            f"cursor-color = {light['accent']}\n"
+            f"cursor-text = {light['accent_on']}\n\n"
+            f"selection-background = {light['divider']}\n"
+            f"selection-foreground = {light['text']}\n\n"
+            f"palette = 0={light['text']}\n"
+            "palette = 1=#C92A33\n"
+            "palette = 2=#1E7E45\n"
+            "palette = 3=#9A671F\n"
+            "palette = 4=#4A6075\n"
+            "palette = 5=#6D3FD6\n"
+            "palette = 6=#376E68\n"
+            f"palette = 7={light['border']}\n\n"
+            f"palette = 8={light['text_muted']}\n"
+            "palette = 9=#E0313B\n"
+            "palette = 10=#269955\n"
+            "palette = 11=#B57C28\n"
+            "palette = 12=#5C768F\n"
+            "palette = 13=#8358E8\n"
+            "palette = 14=#468780\n"
+            f"palette = 15={light['primary']}\n"
+        ),
+    )
+    write_text(
+        GHOSTTY_DIR / "config.ghostty",
+        (
+            "# Managed by subtract-apply\n"
+            "# Subtract theme (automatically tracks light Paper / dark Stone)\n"
+            "theme = light:subtract-light,dark:subtract-dark\n\n"
+            "# Seamless titlebar & subtle Subtract glass feel\n"
+            "window-theme = ghostty\n"
+            "gtk-toolbar-style = flat\n"
+            "background-opacity = 0.92\n\n"
+            "# Calm breathing room\n"
+            "window-padding-x = 14\n"
+            "window-padding-y = 12\n"
+            "window-padding-balance = true\n"
+        ),
+    )
+
     # 8. Interactive visual preview
     generate_preview_html(cfg, paper_wp, stone_wp)
     print(f"Generated Subtract COSMIC configs in {COSMIC_DIR}")
@@ -1423,6 +1500,7 @@ def main() -> None:
     print(f"Generated Subtract Layout preset in {layout_root}")
     print(f"Generated Subtract Wallpapers in {WALLPAPERS_DIR}")
     print(f"Generated Subtract Glass Icon Themes in {ICONS_DIR}")
+    print(f"Generated Subtract Ghostty Themes in {GHOSTTY_DIR}")
     print(f"Generated interactive preview at {PREVIEW_PATH}")
 
 

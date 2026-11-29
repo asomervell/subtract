@@ -14,6 +14,7 @@ rm -rf "$STAGE"
 mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/share/${PKG_NAME}/cosmic" \
+  "$STAGE/usr/share/${PKG_NAME}/ghostty" \
   "$STAGE/usr/share/backgrounds/${PKG_NAME}" \
   "$STAGE/usr/share/icons" \
   "$STAGE/usr/share/cosmic" \
@@ -22,10 +23,12 @@ mkdir -p \
   "$STAGE/etc/environment.d" \
   "$STAGE/etc/xdg/autostart" \
   "$STAGE/etc/skel/.config/cosmic" \
+  "$STAGE/etc/skel/.config/ghostty" \
   "$DIST"
 
 # 1. Higher-priority system defaults (zero conflicts with Pop!_OS packages)
 cp -a "$ROOT/generated/cosmic/." "$STAGE/usr/share/${PKG_NAME}/cosmic/"
+cp -a "$ROOT/generated/ghostty/." "$STAGE/usr/share/${PKG_NAME}/ghostty/"
 
 # 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers
 cp -a "$ROOT/generated/wallpapers/." "$STAGE/usr/share/backgrounds/${PKG_NAME}/"
@@ -41,6 +44,7 @@ cp -a "$ROOT/generated/layout/$LAYOUT_ID/." "$STAGE/usr/share/cosmic-layouts/$LA
 
 # 4. Defaults for newly created user accounts
 cp -a "$ROOT/generated/cosmic/." "$STAGE/etc/skel/.config/cosmic/"
+cp -a "$ROOT/generated/ghostty/." "$STAGE/etc/skel/.config/ghostty/"
 
 # 5. Prepend /usr/share/subtract to XDG_DATA_DIRS so COSMIC picks up Subtract defaults first
 cat > "$STAGE/etc/environment.d/90-${PKG_NAME}.conf" <<EOF
@@ -78,7 +82,7 @@ Priority: optional
 Architecture: all
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
-Recommends: fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
+Recommends: ghostty, fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
 Suggests: subtract-settings
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC
  A calm, distraction-free, pointer-first aesthetic for Pop!_OS COSMIC:

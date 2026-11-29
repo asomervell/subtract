@@ -75,7 +75,7 @@
     "firefox",
     "com.system76.CosmicFiles",
     "com.system76.CosmicEdit",
-    "com.system76.CosmicTerm",
+    "com.mitchellh.ghostty",
     "com.system76.CosmicSettings"
   ],
   "panel": {

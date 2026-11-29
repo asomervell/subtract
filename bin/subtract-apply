@@ -45,6 +45,29 @@ fi
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
+# 0b. Install Subtract Ghostty themes (Paper & Stone) and default Ghostty config
+GHOSTTY_SRC_DIR=""
+if [[ -d "/usr/share/subtract/ghostty" ]]; then
+  GHOSTTY_SRC_DIR="/usr/share/subtract/ghostty"
+elif [[ -d "$SCRIPT_DIR/../generated/ghostty" ]]; then
+  GHOSTTY_SRC_DIR="$SCRIPT_DIR/../generated/ghostty"
+fi
+
+if [[ -n "$GHOSTTY_SRC_DIR" ]]; then
+  GHOSTTY_CFG_DIR="$CONFIG_HOME/ghostty"
+  mkdir -p "$GHOSTTY_CFG_DIR/themes"
+  cp -a "$GHOSTTY_SRC_DIR/themes/." "$GHOSTTY_CFG_DIR/themes/"
+  USER_GHOSTTY_CFG="$GHOSTTY_CFG_DIR/config.ghostty"
+  if [[ -f "$USER_GHOSTTY_CFG" ]] && \
+     [[ -s "$USER_GHOSTTY_CFG" ]] && \
+     ! grep -q "^# Managed by subtract-apply$" "$USER_GHOSTTY_CFG" && \
+     [[ ! -f "$BACKUP_ROOT/ghostty-config.orig" ]]; then
+    cp -a "$USER_GHOSTTY_CFG" "$BACKUP_ROOT/ghostty-config.orig"
+  fi
+  cp -a "$GHOSTTY_SRC_DIR/config.ghostty" "$USER_GHOSTTY_CFG"
+  pkill -USR2 -x ghostty 2>/dev/null || true
+fi
+
 # 1. Ensure MacTahoe icons, cursors & Light/Dark translucent Glass variants are installed
 if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]] || \
    [[ ! -d "/usr/share/icons/MacTahoe-cursors" && ! -d "$DATA_HOME/icons/MacTahoe-cursors" ]]; then
@@ -162,6 +185,57 @@ if [[ "$IS_PARALLELS" -eq 1 ]] && [[ -f "$SYS_CHROME_DESKTOP" ]]; then
     sed 's|^Exec=/usr/bin/google-chrome-stable|Exec=/usr/bin/google-chrome-stable --disable-gpu|' "$SYS_CHROME_DESKTOP"
   } > "$USER_CHROME_DESKTOP"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+fi
+
+# On Parallels / virtio-gpu (OpenGL <= 4.1), Ghostty requires OpenGL 4.3+ (SSBOs).
+# Route Ghostty through Mesa llvmpipe (OpenGL 4.5) across CLI, desktop, and systemd transient launches.
+SYS_GHOSTTY_DESKTOP="/usr/share/applications/com.mitchellh.ghostty.desktop"
+USER_GHOSTTY_DESKTOP="$USER_APP_DIR/com.mitchellh.ghostty.desktop"
+USER_BIN_DIR="$HOME/.local/bin"
+USER_GHOSTTY_BIN="$USER_BIN_DIR/ghostty"
+USER_SYSTEMD_DIR="$CONFIG_HOME/systemd/user"
+
+if [[ "$IS_PARALLELS" -eq 1 ]] && [[ -x "/usr/bin/ghostty" ]]; then
+  echo "Configuring Ghostty for software OpenGL 4.5 on Parallels virtio-gpu ..."
+  mkdir -p "$USER_BIN_DIR" "$USER_APP_DIR" \
+    "$USER_SYSTEMD_DIR/app-com.mitchellh.ghostty.service.d" \
+    "$USER_SYSTEMD_DIR/app-com.mitchellh.ghostty@.service.d"
+
+  cat > "$USER_GHOSTTY_BIN" <<'EOF'
+#!/usr/bin/env bash
+# Managed by subtract-apply
+export LIBGL_ALWAYS_SOFTWARE=1
+exec /usr/bin/ghostty "$@"
+EOF
+  chmod 0755 "$USER_GHOSTTY_BIN"
+
+  for unit_dir in \
+    "$USER_SYSTEMD_DIR/app-com.mitchellh.ghostty.service.d" \
+    "$USER_SYSTEMD_DIR/app-com.mitchellh.ghostty@.service.d"; do
+    cat > "$unit_dir/override.conf" <<'EOF'
+# Managed by subtract-apply
+[Service]
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+EOF
+  done
+  command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload 2>/dev/null || true
+
+  if [[ -f "$SYS_GHOSTTY_DESKTOP" ]]; then
+    if [[ -f "$USER_GHOSTTY_DESKTOP" ]] && \
+       ! grep -q "^# Managed by subtract-apply$" "$USER_GHOSTTY_DESKTOP" && \
+       [[ ! -f "$BACKUP_ROOT/com.mitchellh.ghostty.desktop.orig" ]]; then
+      cp -a "$USER_GHOSTTY_DESKTOP" "$BACKUP_ROOT/com.mitchellh.ghostty.desktop.orig"
+    fi
+    {
+      echo "# Managed by subtract-apply"
+      sed \
+        -e "s|^TryExec=/usr/bin/ghostty|TryExec=${USER_GHOSTTY_BIN}|" \
+        -e "s|^Exec=/usr/bin/ghostty|Exec=${USER_GHOSTTY_BIN}|" \
+        -e "s|^DBusActivatable=true|DBusActivatable=false|" \
+        "$SYS_GHOSTTY_DESKTOP"
+    } > "$USER_GHOSTTY_DESKTOP"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+  fi
 fi
 
 # Apply 2x Retina HiDPI if running in Parallels

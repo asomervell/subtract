@@ -159,6 +159,11 @@ echo "==> Installing packages via apt..."
 sudo apt-get update -qq
 sudo apt-get install -y "${DEBS_TO_INSTALL[@]}"
 
+if ! command -v ghostty >/dev/null 2>&1 && apt-cache show ghostty >/dev/null 2>&1; then
+  echo "==> Installing Ghostty terminal..."
+  sudo apt-get install -y ghostty || true
+fi
+
 if command -v subtract-icons-install >/dev/null 2>&1; then
   echo "==> Installing MacTahoe icons, cursors & Light/Dark translucent glass variants..."
   sudo subtract-icons-install
