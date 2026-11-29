@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Configure an opt-in COSMIC desktop over VNC, accessible through an SSH tunnel."""
+import argparse
+import os
+from pathlib import Path
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import string
+import subprocess
+import time
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def unit_text(user, home, uid):
+    def quote(value):
+        return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
+    config = home / '.config/subtract/remote'
+    return f'''# Managed by subtract-remote
+[Unit]
+Description=Subtract COSMIC remote desktop for {user}
+After=network.target user@{uid}.service
+Wants=user@{uid}.service
+
+[Service]
+Type=simple
+User={user}
+PAMName=login
+Environment={quote('HOME=' + str(home))}
+Environment=XDG_RUNTIME_DIR=/run/user/{uid}
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
+ExecStart=/usr/bin/tigervncserver -fg :1 -localhost yes -geometry 1920x1080 -depth 24 -SecurityTypes VncAuth -PasswordFile {quote(config / 'passwd')} -xstartup {quote(config / 'session.sh')}
+ExecStop={quote(config / 'stop-session.sh')}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+'''
+
+
+def add_shortcut(home):
+    path = home / '.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text() if path.exists() else '{}\n'
+    # Preserve an existing Ctrl+Alt+Space binding instead of replacing the user's choice.
+    for mods in re.findall(r'modifiers:\s*\[([^]]*)\]\s*,\s*key:\s*"space"', text):
+        if set(re.findall(r'\w+', mods)) == {'Ctrl', 'Alt'}:
+            return
+    if not text.strip().startswith('{') or not text.strip().endswith('}'):
+        raise ValueError('Custom shortcuts are not a RON map; left unchanged')
+    backup = path.with_suffix('.before-subtract-remote')
+    if path.exists() and not backup.exists():
+        shutil.copy2(path, backup)
+    body = text.strip()[1:-1].rstrip().rstrip(',')
+    if body:
+        body += ','
+    path.write_text('{\n' + body + '\n    (modifiers: [Ctrl, Alt], key: "space"): System(Launcher),\n}\n')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['setup', 'status', 'remove'])
+    parser.add_argument('--dry-run', action='store_true', help='print the unit without changing the system')
+    args = parser.parse_args()
+    uid = os.getuid()
+    user = pwd.getpwuid(uid).pw_name
+    home = Path.home()
+    if not re.fullmatch(r'[a-z_][a-z0-9_-]*', user) or '\n' in str(home):
+        parser.error('Unsupported account name or home directory')
+    service = f'subtract-vnc-{uid}.service'
+    unit = Path('/etc/systemd/system') / service
+    config = home / '.config/subtract/remote'
+    if args.dry_run:
+        print(unit_text(user, home, uid))
+        return 0
+    if uid == 0:
+        parser.error('Run as the intended desktop user, with sudo access, rather than as root')
+    if args.action == 'status':
+        return subprocess.run(['systemctl', '--no-pager', 'status', service]).returncode
+    if args.action == 'remove':
+        if not unit.exists() or not unit.read_text().startswith('# Managed by subtract-remote\n'):
+            parser.error('No managed remote desktop unit exists for this user')
+        run('sudo', 'systemctl', 'disable', '--now', service)
+        run('sudo', 'rm', '--', str(unit))
+        run('sudo', 'systemctl', 'daemon-reload')
+        print('Remote service removed. Credentials and desktop preferences retained in ' + str(config))
+        return 0
+    if not shutil.which('start-cosmic'):
+        parser.error('Install COSMIC before configuring remote access')
+    active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
+    if unit.exists() and not unit.read_text().startswith('# Managed by subtract-remote\n'):
+        parser.error('The target service is not managed by Subtract; it will not be overwritten')
+    if not active and subprocess.run(['pgrep', '-u', str(uid), '-x', 'cosmic-session'],
+                                     stdout=subprocess.DEVNULL).returncode == 0:
+        parser.error('A different COSMIC session is running. Use a dedicated remote desktop user')
+    if not active:
+        try:
+            with socket.create_connection(('127.0.0.1', 5901), timeout=1):
+                parser.error('Port 5901 is already in use; the existing VNC server was left unchanged')
+        except OSError:
+            pass
+    support = Path(__file__).resolve().parent.parent / 'remote'
+    if not support.is_dir():
+        support = Path('/usr/share/subtract/remote')
+    if not (support / 'session.sh').is_file():
+        parser.error('Remote support files are missing from this package')
+    run('sudo', 'apt-get', 'update', '-qq')
+    run('sudo', 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y',
+        '--no-install-recommends', 'tigervnc-standalone-server', 'tigervnc-tools',
+        'dbus-x11', 'xdotool', 'libgl1-mesa-dri', 'mesa-vulkan-drivers')
+    config.mkdir(parents=True, exist_ok=True, mode=0o700)
+    config.chmod(0o700)
+    for source in support.iterdir():
+        if source.suffix in ('.sh', '.py'):
+            destination = config / source.name
+            shutil.copy2(source, destination)
+            destination.chmod(0o700)
+    (config / 'bin').mkdir(exist_ok=True, mode=0o700)
+    wrapper = config / 'bin/cosmic-launcher'
+    wrapper.write_text('#!/bin/sh\nexport ICED_BACKEND=tiny-skia\nexec /usr/bin/cosmic-launcher "$@"\n')
+    wrapper.chmod(0o700)
+    if not (config / 'passwd').exists():
+        password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8))
+        encoded = run('tigervncpasswd', '-f', input=(password + '\n').encode(), capture_output=True).stdout
+        for path, contents in [(config / 'passwd', encoded),
+                               (config / 'credentials.txt', ('VNC password: ' + password + '\n').encode())]:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(contents)
+    add_shortcut(home)
+    dock = home / '.config/cosmic/com.system76.CosmicPanel.Dock/v1/autohide'
+    dock.parent.mkdir(parents=True, exist_ok=True)
+    if dock.exists() and not dock.with_suffix('.before-subtract-remote').exists():
+        shutil.copy2(dock, dock.with_suffix('.before-subtract-remote'))
+    dock.write_text('Never\n')
+    run('sudo', 'loginctl', 'enable-linger', user)
+    run('sudo', 'tee', str(unit), input=unit_text(user, home, uid), text=True, stdout=subprocess.DEVNULL)
+    run('sudo', 'systemctl', 'daemon-reload')
+    run('sudo', 'systemctl', 'enable', '--now', service)
+    if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode != 0:
+        raise SystemExit('Remote service failed; inspect journalctl -u ' + service)
+    for _ in range(30):
+        try:
+            with socket.create_connection(('127.0.0.1', 5901), timeout=1) as connection:
+                if connection.recv(12).startswith(b'RFB '):
+                    break
+        except OSError:
+            pass
+        time.sleep(1)
+    else:
+        raise SystemExit('VNC did not become ready; inspect journalctl -u ' + service)
+    print('VNC listens on localhost:5901; no firewall ports were opened.')
+    print(f'Tunnel from your computer: ssh -N -L 5901:127.0.0.1:5901 {user}@SERVER')
+    print('Then open vnc://127.0.0.1:5901. Password: ' + str(config / 'credentials.txt'))
+    print('Search: press and release Super, or Ctrl+Alt+Space. A held modifier alone does not activate it.')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

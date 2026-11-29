@@ -18,7 +18,7 @@ Today, `libcosmic`'s `HeaderBar::view()` (`src/widget/header_bar.rs`) unconditio
 - **Stock COSMIC apps** (`cosmic-files`, `cosmic-term`, `cosmic-settings`, `cosmic-store`, `cosmic-edit`) statically link `libcosmic`, so giving them left-side traffic lights globally requires a small upstream option in `libcosmic` (`com.system76.CosmicTk/v1/window_controls_style` or `header_controls_placement`).
 
 ### Reference Patch
-See [`libcosmic-traffic-lights.patch`](./libcosmic-traffic-lights.patch), targeting `pop-os/libcosmic` (`src/widget/header_bar.rs` around commit `009fb9d`).
+See [`libcosmic-traffic-lights.patch`](./libcosmic-traffic-lights.patch), a design sketch targeting `pop-os/libcosmic` (`src/widget/header_bar.rs` around commit `009fb9d`). It references configuration APIs that still need implementation; it is not applied or compiled by the installer. Shipping this feature requires implementing and testing those APIs and rebuilding affected statically linked applications.
 
 It introduces:
 - Left placement (`start.insert(0, ...)`) when a left-aligned traffic-light preference is active.

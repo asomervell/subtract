@@ -38,6 +38,9 @@ jobs:
           bash -n scripts/build_dock_applets.sh
           bash -n scripts/build_dock_applets_deb.sh
           bash -n install.sh
+          for script in remote/*.sh; do sh -n "$script"; done
+          python3 -m py_compile bin/subtract-apps bin/subtract-remote bin/subtract-doctor remote/sync-environment.py
+          python3 -m unittest discover -s tests
 
       - name: Build Subtract configs and .deb
         run: |

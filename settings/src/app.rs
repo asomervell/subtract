@@ -1102,7 +1102,7 @@ impl SubtractSettings {
             .title("Titlebars & Density")
             .add(
                 settings::item::builder("Window Controls Style")
-                    .description("Left macOS traffic lights (for Subtract apps + GTK/Chrome/Firefox) or stock COSMIC right controls")
+                    .description("Applies to Subtract apps and compatible GTK titlebars. Stock COSMIC apps keep their own controls; Chrome may use its own titlebar.")
                     .control(widget::dropdown(
                         &self.window_controls_labels,
                         WindowControlsStyle::ALL

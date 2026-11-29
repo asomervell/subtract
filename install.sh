@@ -8,6 +8,21 @@ set -euo pipefail
 REPO="asomervell/subtract"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 TARBALL_URL="https://github.com/${REPO}/archive/refs/heads/main.tar.gz"
+REMOTE=0
+for option in "$@"; do
+  case "$option" in
+    --remote) REMOTE=1 ;;
+    -h|--help)
+      echo "Usage: bash install.sh [--remote]"
+      echo "--remote adds a localhost-only VNC desktop for this dedicated user (SSH tunnel required)."
+      exit 0 ;;
+    *) echo "Unknown option: $option" >&2; exit 2 ;;
+  esac
+done
+if [[ "$REMOTE" -eq 1 && "$EUID" -eq 0 ]]; then
+  echo "Run --remote as the intended desktop user with sudo access, not as root." >&2
+  exit 2
+fi
 
 if ! command -v apt-get >/dev/null 2>&1 || ! command -v dpkg >/dev/null 2>&1; then
   echo "Error: Subtract requires a Debian/Ubuntu/Pop!_OS (apt-based) Linux system." >&2
@@ -233,6 +248,18 @@ fi
 echo "==> Applying Subtract to your desktop..."
 subtract-apply
 
+if [[ "$REMOTE" -eq 1 ]]; then
+  command -v subtract-remote >/dev/null 2>&1 || {
+    echo "This release does not include subtract-remote; install a release that contains remote support." >&2
+    exit 1
+  }
+  subtract-remote setup
+fi
+
+if command -v subtract-doctor >/dev/null 2>&1; then
+  subtract-doctor
+fi
+
 if command -v subtract-branding >/dev/null 2>&1; then
   echo "==> Syncing Subtract boot/load screen and login screen branding..."
   $SUDO subtract-branding --apply --user "$(id -un)" || true
@@ -247,3 +274,4 @@ else
 fi
 echo "  -> Open 'Subtract Settings' from the COSMIC Launcher to customize glass, panel, and dock."
 echo "  -> To undo everything anytime, run: subtract-revert"
+echo "  -> GTK/Subtract window buttons are themed; stock COSMIC app titlebars require upstream toolkit support."

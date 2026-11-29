@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Validate dock entries against installed XDG applications; never install a browser implicitly."""
+import argparse
+import configparser
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+
+
+def executable(command):
+    return bool(command and (shutil.which(command) if '/' not in command else
+                Path(command).is_file() and os.access(command, os.X_OK)))
+
+
+def application_files(roots):
+    found = {}
+    for root in roots:
+        directory = Path(root) / 'applications'
+        for path in sorted(directory.rglob('*.desktop')):
+            app_id = str(path.relative_to(directory)).replace('/', '-')[:-8]
+            found.setdefault(app_id, path)  # Earlier XDG roots, including Hidden, take precedence.
+    return found
+
+
+def launchable(path):
+    if path is None:
+        return False
+    entry = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        entry.read(path)
+        app = entry['Desktop Entry']
+        if app.get('Hidden', '').lower() == 'true' or app.get('Type', 'Application') != 'Application':
+            return False
+        if app.get('TryExec') and not executable(app['TryExec']):
+            return False
+        args = shlex.split(app.get('Exec', ''))
+        if not args:
+            return app.get('DBusActivatable', '').lower() == 'true'
+        if Path(args[0]).name == 'env':
+            args = args[1:]
+            # Accept plain environment assignments, not arbitrary env options.
+            while args and '=' in args[0] and not args[0].startswith('-'):
+                args = args[1:]
+        return bool(args and executable(args[0]))
+    except (OSError, ValueError, KeyError, configparser.Error):
+        return False
+
+
+def resolved_favorites(favorites, applications):
+    result, missing = [], []
+    for app in favorites:
+        candidate = app
+        if not launchable(applications.get(app)):
+            missing.append(app)
+            candidate = next((name for name in ('chromium', 'chromium-browser', 'firefox', 'org.mozilla.firefox')
+                              if app == 'google-chrome' and launchable(applications.get(name))), None)
+        if candidate and candidate not in result:
+            result.append(candidate)
+    return result, missing
+
+
+def parse_favorites(text):
+    # RON string arrays permit a trailing comma.
+    favorites = json.loads(re.sub(r',(\s*\])\s*$', r'\1', text))
+    if not isinstance(favorites, list) or not all(isinstance(x, str) for x in favorites):
+        raise ValueError('Unsupported dock favorites format; left unchanged')
+    return favorites
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repair', action='store_true', help='back up and repair missing dock entries')
+    args = parser.parse_args()
+    config = Path(os.environ.get('XDG_CONFIG_HOME', str(Path.home() / '.config')))
+    favorites_file = config / 'cosmic/com.system76.CosmicAppList/v1/favorites'
+    roots = [os.environ.get('XDG_DATA_HOME', str(Path.home() / '.local/share'))]
+    roots += os.environ.get('XDG_DATA_DIRS', '/usr/local/share:/usr/share').split(':')
+    # Flatpak launchers may not be in the environment of an SSH/non-desktop login.
+    roots += [str(Path.home() / '.local/share/flatpak/exports/share'), '/var/lib/flatpak/exports/share']
+    if not favorites_file.exists():
+        print('Dock favorites have not been configured.')
+        return 0
+    favorites = parse_favorites(favorites_file.read_text())
+    resolved, missing = resolved_favorites(favorites, application_files(roots))
+    if not missing:
+        print('Dock: all pinned applications are installed and launchable.')
+        return 0
+    print('Missing/unlaunchable dock entries: ' + ', '.join(missing))
+    if args.repair:
+        backup = config / 'subtract-backups/favorites-before-repair'
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        if not backup.exists():
+            shutil.copy2(favorites_file, backup)
+        temporary = favorites_file.with_suffix('.tmp')
+        temporary.write_text(json.dumps(resolved, indent=4) + '\n')
+        temporary.replace(favorites_file)
+        print('Dock repaired; original favorites saved in ' + str(backup))
+        return 0
+    return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

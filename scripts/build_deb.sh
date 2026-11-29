@@ -80,6 +80,11 @@ install -m 0755 "$ROOT/bin/${PKG_NAME}-session-sync" "$STAGE/usr/bin/${PKG_NAME}
 install -m 0755 "$ROOT/bin/${PKG_NAME}-icons-install" "$STAGE/usr/bin/${PKG_NAME}-icons-install"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-gtk-install" "$STAGE/usr/bin/${PKG_NAME}-gtk-install"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-branding" "$STAGE/usr/bin/${PKG_NAME}-branding"
+for helper in apps remote doctor; do
+  install -m 0755 "$ROOT/bin/${PKG_NAME}-${helper}" "$STAGE/usr/bin/${PKG_NAME}-${helper}"
+done
+mkdir -p "$STAGE/usr/share/${PKG_NAME}/remote"
+cp -a "$ROOT/remote/." "$STAGE/usr/share/${PKG_NAME}/remote/"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 
 # 6b. Login autostart helper to keep Parallels 2x Retina HiDPI and macOS traffic lights persisted across reboots
@@ -104,6 +109,7 @@ Priority: optional
 Architecture: all
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
+Depends: python3
 Recommends: ghostty, fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
 Suggests: subtract-settings
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC

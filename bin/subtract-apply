@@ -466,4 +466,12 @@ elif [[ -x "$SCRIPT_DIR/subtract-hidpi" ]]; then
   "$SCRIPT_DIR/subtract-hidpi" || true
 fi
 
-echo "Done! COSMIC reloads most settings live; log out and back in if panels, cursors, or titlebars need a full refresh."
+# Curated defaults must refer to installed applications, including on ARM and minimal images.
+if [[ -x "$SCRIPT_DIR/subtract-apps" ]]; then
+  "$SCRIPT_DIR/subtract-apps" --repair
+elif command -v subtract-apps >/dev/null 2>&1; then
+  subtract-apps --repair
+fi
+
+echo "Done! COSMIC reloads most settings live; log out and back in if panels or cursors need a full refresh."
+echo "Window controls: GTK and Subtract apps are supported; stock COSMIC titlebars need a toolkit update."

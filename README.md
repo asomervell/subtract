@@ -38,6 +38,17 @@ subtract-apply
 
 ```bash
 subtract-revert
+
+### Headless servers and VNC
+
+Use `bash install.sh --remote` on a dedicated desktop user to add a localhost-only
+TigerVNC session running COSMIC with software rendering. Connect through an SSH
+tunnel; the installer does not open public VNC ports. See
+[remote installation and acceptance checks](docs/remote-desktop.md) for setup,
+keyboard shortcuts, lifecycle, and the limits of native traffic-light styling.
+
+Run `subtract-doctor` after installation. `subtract-apps --repair` removes orphan
+dock pins or uses an already installed browser instead of pinning missing Chrome.
 ```
 
 Your original `~/.config/cosmic` is automatically backed up on first apply (`~/.config/subtract-backups/initial`) and restored cleanly on revert. Removing the package (`sudo apt remove subtract`) restores all system-level defaults too.
