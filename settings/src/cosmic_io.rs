@@ -198,10 +198,22 @@ pub enum PanelSize {
     S,
     M,
     L,
+    XL,
+    XXL,
+    Jumbo,
 }
 
 impl PanelSize {
-    pub const ALL: &'static [Self] = &[Self::XS, Self::S, Self::M, Self::L];
+    pub const PANEL_SIZES: &'static [Self] = &[Self::XS, Self::S, Self::M, Self::L];
+    pub const ALL: &'static [Self] = &[
+        Self::XS,
+        Self::S,
+        Self::M,
+        Self::L,
+        Self::XL,
+        Self::XXL,
+        Self::Jumbo,
+    ];
 
     pub fn as_ron(self) -> &'static str {
         match self {
@@ -209,6 +221,9 @@ impl PanelSize {
             Self::S => "S",
             Self::M => "M",
             Self::L => "L",
+            Self::XL => "XL",
+            Self::XXL => "Custom(68)",
+            Self::Jumbo => "Custom(84)",
         }
     }
 
@@ -218,16 +233,34 @@ impl PanelSize {
             Self::S => "Small (S)",
             Self::M => "Medium (M)",
             Self::L => "Large (L)",
+            Self::XL => "Extra Large (XL)",
+            Self::XXL => "XXL — Mac Dock (68px)",
+            Self::Jumbo => "Jumbo (84px)",
         }
     }
 
     pub fn from_ron(s: &str) -> Self {
-        match s.trim() {
+        let t = s.trim();
+        match t {
             "XS" => Self::XS,
             "S" => Self::S,
             "M" => Self::M,
-            "L" | "XL" => Self::L,
-            _ => Self::XS,
+            "L" => Self::L,
+            "XL" => Self::XL,
+            _ => {
+                if let Some(inner) = t.strip_prefix("Custom(").and_then(|r| r.strip_suffix(')')) {
+                    if let Ok(px) = inner.trim().parse::<u32>() {
+                        if px >= 76 {
+                            return Self::Jumbo;
+                        } else if px >= 60 {
+                            return Self::XXL;
+                        } else if px >= 52 {
+                            return Self::XL;
+                        }
+                    }
+                }
+                Self::XS
+            }
         }
     }
 }
@@ -346,6 +379,7 @@ pub struct SubtractState {
     pub clock_position: ClockPosition,
     pub panel_autohide: AutoHideMode,
     pub dock_size: PanelSize,
+    pub dock_spacing: u32,
     pub dock_floating: bool,
     pub dock_margin: u32,
     pub dock_radius: u32,
@@ -807,6 +841,11 @@ impl SubtractState {
         } else {
             raw_radius
         };
+        let dock_spacing = parse_u32(
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "spacing"),
+            0,
+        )
+        .min(12);
         let dock_autohide =
             read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "autohide")
                 .map(|s| AutoHideMode::from_ron(&s))
@@ -874,6 +913,7 @@ impl SubtractState {
             clock_position,
             panel_autohide,
             dock_size,
+            dock_spacing,
             dock_floating,
             dock_margin,
             dock_radius,
@@ -1131,6 +1171,9 @@ impl SubtractState {
         let root = config_root();
         let c = "com.system76.CosmicPanel.Dock";
         write_ron_key(&root, c, "v1", "size", self.dock_size.as_ron())?;
+        write_ron_key(&root, c, "v1", "spacing", &self.dock_spacing.to_string())?;
+        write_ron_key(&root, c, "v1", "padding", "2")?;
+        write_ron_key(&root, c, "v1", "padding_override", "Some(2)")?;
         write_ron_key(
             &root,
             c,
@@ -1165,6 +1208,8 @@ impl SubtractState {
         } else {
             "None".to_string()
         };
+        let radius_num = if self.dock_floating { self.dock_radius } else { 0 };
+        write_ron_key(&root, c, "v1", "border_radius", &radius_num.to_string())?;
         write_ron_key(&root, c, "v1", "border_radius_override", &radius)?;
         write_ron_key(&root, c, "v1", "autohide", self.dock_autohide.as_ron())
     }

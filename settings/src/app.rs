@@ -48,6 +48,7 @@ pub enum Message {
     SelectClockPosition(usize),
     SelectPanelAutohide(usize),
     SelectDockSize(usize),
+    SetDockSpacing(u32),
     SetDockFloating(bool),
     SetDockMargin(u32),
     SetDockRadius(u32),
@@ -92,6 +93,7 @@ pub struct SubtractSettings {
     frosted_labels: Vec<&'static str>,
     corner_labels: Vec<&'static str>,
     panel_size_labels: Vec<&'static str>,
+    dock_size_labels: Vec<&'static str>,
     autohide_labels: Vec<&'static str>,
     clock_labels: Vec<&'static str>,
     density_labels: Vec<&'static str>,
@@ -171,7 +173,8 @@ impl cosmic::Application for SubtractSettings {
             icon_theme_labels,
             frosted_labels: FrostedStrength::ALL.iter().map(|s| s.label()).collect(),
             corner_labels: CornerStyle::ALL.iter().map(|s| s.label()).collect(),
-            panel_size_labels: PanelSize::ALL.iter().map(|s| s.label()).collect(),
+            panel_size_labels: PanelSize::PANEL_SIZES.iter().map(|s| s.label()).collect(),
+            dock_size_labels: PanelSize::ALL.iter().map(|s| s.label()).collect(),
             autohide_labels: AutoHideMode::ALL.iter().map(|m| m.label()).collect(),
             clock_labels: ClockPosition::ALL.iter().map(|s| s.label()).collect(),
             density_labels: DensityOption::ALL.iter().map(|s| s.label()).collect(),
@@ -334,7 +337,7 @@ impl cosmic::Application for SubtractSettings {
 
             // --- Panel & Dock ---
             Message::SelectPanelSize(idx) => {
-                if let Some(&size) = PanelSize::ALL.get(idx) {
+                if let Some(&size) = PanelSize::PANEL_SIZES.get(idx) {
                     self.state.panel_size = size;
                     self.record_io(self.state.save_panel_basic());
                 }
@@ -356,6 +359,10 @@ impl cosmic::Application for SubtractSettings {
                     self.state.dock_size = size;
                     self.record_io(self.state.save_dock());
                 }
+            }
+            Message::SetDockSpacing(v) => {
+                self.state.dock_spacing = v;
+                self.record_io(self.state.save_dock());
             }
             Message::SetDockFloating(v) => {
                 self.state.dock_floating = v;
@@ -839,7 +846,7 @@ impl SubtractSettings {
     }
 
     fn view_panel_dock(&self) -> Element<'_, Message> {
-        let panel_size_idx = PanelSize::ALL
+        let panel_size_idx = PanelSize::PANEL_SIZES
             .iter()
             .position(|s| *s == self.state.panel_size);
         let panel_autohide_idx = AutoHideMode::ALL
@@ -889,12 +896,33 @@ impl SubtractSettings {
             .title("Dock")
             .add(
                 settings::item::builder("Dock Size")
-                    .description("Subtract default: Small (S)")
+                    .description("Includes Extra Large (XL), XXL (68px Mac Dock), and Jumbo (84px)")
                     .control(widget::dropdown(
-                        &self.panel_size_labels,
+                        &self.dock_size_labels,
                         dock_size_idx,
                         Message::SelectDockSize,
                     )),
+            )
+            .add(
+                settings::item::builder("Icon Spacing")
+                    .description("0px pulls dock icons tight together (macOS-style); higher adds breathing room")
+                    .control(
+                        widget::row::with_capacity(2)
+                            .spacing(12)
+                            .align_y(Alignment::Center)
+                            .push(
+                                widget::slider(
+                                    0..=12,
+                                    self.state.dock_spacing,
+                                    Message::SetDockSpacing,
+                                )
+                                .width(160),
+                            )
+                            .push(
+                                widget::text::body(format!("{}px", self.state.dock_spacing))
+                                    .width(40),
+                            ),
+                    ),
             )
             .add(
                 settings::item::builder("Floating Glass Dock")
