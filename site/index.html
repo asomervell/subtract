@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Subtract — Calm, minimal desktop UX for Ubuntu &amp; Pop!_OS</title>
-  <meta name="description" content="Subtract removes visual noise, thick borders, and friction from Ubuntu and Pop!_OS COSMIC. One command to install. One command to undo." />
+  <title>Subtract</title>
+  <meta name="description" content="A calmer desktop built for focus — removing visual noise, harsh borders, and friction so only your work remains." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -57,17 +57,6 @@
     header {
       max-width: 640px;
       margin-bottom: 44px;
-    }
-
-    .eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted);
-      letter-spacing: -0.01em;
-      margin-bottom: 14px;
     }
 
     h1 {
@@ -261,6 +250,41 @@
       border-radius: 5px;
     }
 
+    .credits {
+      margin: 20px 0 0;
+      padding: 0;
+      display: grid;
+      gap: 14px;
+    }
+
+    .credits > div {
+      display: grid;
+      grid-template-columns: 112px 1fr;
+      gap: 12px;
+      align-items: baseline;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .credits dt {
+      font-weight: 500;
+      font-size: 0.96rem;
+      color: var(--ink);
+    }
+
+    .credits dd {
+      margin: 0;
+      font-size: 0.96rem;
+      color: var(--muted);
+    }
+
+    @media (max-width: 560px) {
+      .credits > div {
+        grid-template-columns: 1fr;
+        gap: 2px;
+      }
+    }
+
     footer {
       max-width: 680px;
       padding-top: 28px;
@@ -287,10 +311,9 @@
 <body>
   <main>
     <header>
-      <div class="eyebrow">Subtract OS &middot; Built on Ubuntu &amp; Pop!_OS COSMIC</div>
       <h1>Subtract.</h1>
       <p class="lead">
-        A calm, translucent glass desktop layer for Ubuntu and Pop!_OS — taking away visual noise, thick borders, and friction until only your work remains.
+        A calmer desktop built for focus &mdash; removing visual noise, harsh borders, and friction so only your work remains.
       </p>
     </header>
 
@@ -298,7 +321,7 @@
       <img
         id="heroShot"
         src="screenshot.png"
-        alt="Subtract desktop running on Pop!_OS COSMIC with translucent Liquid Glass dock and monochromatic MacTahoe icons"
+        alt="Subtract desktop"
         onerror="this.style.display='none'; document.getElementById('shotFallback').style.display='flex';"
       />
       <div class="shot-placeholder" id="shotFallback" style="display:none;">
@@ -310,11 +333,10 @@
         <div class="mock-win">
           <div class="mock-win-top">
             <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-            <span class="mock-win-title">Terminal &mdash; subtractos.com</span>
+            <span class="mock-win-title">Terminal</span>
           </div>
           <div class="mock-win-body">
-            $ curl -fsSL https://subtractos.com/install.sh | bash<br/>
-            <span style="opacity:0.6;"># Installing COSMIC + Subtract Paper &amp; Stone + Liquid Glass&hellip;</span>
+            $ curl -fsSL https://subtractos.com/install.sh | bash
           </div>
         </div>
         <div class="mock-dock">
@@ -330,17 +352,17 @@
     <section>
       <h2>Why</h2>
       <p>
-        Most Linux desktop tweaks <strong>add</strong> — more extensions, more widgets, more glowing borders, more tiling keybindings. Subtract removes instead.
+        <strong>Focus is fragile.</strong> Every loud border, stray control, and competing visual flourish pulls attention away from what you&rsquo;re doing.
       </p>
       <p>
-        Built on System76&rsquo;s Rust-powered <strong>COSMIC</strong> desktop, Subtract gives you quiet Paper &amp; Architectural Stone surfaces, frosted translucency, Inter &amp; JetBrains Mono typography, floating pointer-first windows, natural trackpad gestures, MacTahoe glass icons &amp; cursors, and a native settings app — packaged cleanly with zero system conflicts.
+        Subtract clears the noise so your desktop fades into the background &mdash; leaving a calm space to think clearly, move effortlessly, and stay in flow.
       </p>
     </section>
 
     <section>
-      <h2>Install on Ubuntu or Pop!_OS</h2>
+      <h2>Install</h2>
       <p>
-        Works on <strong>Pop!_OS 26.04</strong> and stock <strong>Ubuntu 26.04 / 24.04</strong> (<code>amd64</code> &amp; <code>arm64</code>). On stock Ubuntu, the installer safely installs <code>cosmic-session</code> alongside GNOME without touching Ubuntu&rsquo;s kernel or base packages.
+        Runs on <strong>Ubuntu 26.04</strong> (ARM &amp; AMD).
       </p>
 
       <div class="install-box">
@@ -349,12 +371,37 @@
       </div>
 
       <p class="meta-note">
-        100% reversible &mdash; your original settings are backed up automatically. Undo anytime with <code>subtract-revert</code>.
+        Try it risk-free &mdash; undo anytime with <code>subtract-revert</code>.
       </p>
     </section>
 
+    <section>
+      <h2>Standing on the shoulders of giants</h2>
+      <p>
+        Thank you to the teams and communities behind Ubuntu, System76, Pop!_OS, and COSMIC. Subtract is only possible because of their work &mdash; we chose to build here because we believe their approach is the cleanest foundation on the desktop.
+      </p>
+      <dl class="credits">
+        <div>
+          <dt>Ubuntu</dt>
+          <dd>The Linux operating system that gives you rock-solid reliability and broad hardware and app support.</dd>
+        </div>
+        <div>
+          <dt>System76</dt>
+          <dd>The open-source computer maker and engineering team building thoughtful, user-first Linux hardware and software.</dd>
+        </div>
+        <div>
+          <dt>Pop!_OS</dt>
+          <dd>System76&rsquo;s Ubuntu-based operating system designed for clarity, smooth workflows, and getting out of your way.</dd>
+        </div>
+        <div>
+          <dt>COSMIC</dt>
+          <dd>System76&rsquo;s clean, modern desktop environment &mdash; fast, cohesive, and built without legacy clutter.</dd>
+        </div>
+      </dl>
+    </section>
+
     <footer>
-      <span>Subtract &middot; Open Source</span>
+      <span>Subtract</span>
       <span>
         <a href="https://github.com/asomervell/subtract">GitHub</a>
         &nbsp;&middot;&nbsp;
