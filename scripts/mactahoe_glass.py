@@ -209,7 +209,40 @@ def transform_png_bytes(data: bytes, mode: str) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
 
 
-def transform_svg_text(svg: str, mode: str) -> str:
+SVG_OPEN_RE = re.compile(r"<svg\b[^>]*>", re.S)
+VIEWBOX_RE = re.compile(r'\bviewBox="([^"]+)"')
+WIDTH_64_RE = re.compile(r'\bwidth="64(?:px)?"')
+HEIGHT_64_RE = re.compile(r'\bheight="64(?:px)?"')
+
+
+def tighten_app_icon_viewbox(svg: str) -> str:
+    """Trim excess outer drop-shadow canvas padding on standard 64x64 MacTahoe squircles.
+
+    MacTahoe app icons draw a 56x56 squircle inside a 64x64 canvas (4px transparent margin
+    on each side). Cropping 3px per edge keeps 1px of anti-alias/shadow room while making
+    dock icons ~10% larger visually and tightening the gap between adjacent dock icons.
+    """
+    m = SVG_OPEN_RE.search(svg)
+    if not m:
+        return svg
+    tag = m.group(0)
+    vb_m = VIEWBOX_RE.search(tag)
+    if vb_m:
+        vb = " ".join(vb_m.group(1).strip().split())
+        if vb in ("0 0 64 64", "0 0 64.0 64.0"):
+            new_tag = tag[: vb_m.start()] + 'viewBox="3 3 58 58"' + tag[vb_m.end() :]
+        elif vb.startswith("0 0 16.933"):
+            new_tag = tag[: vb_m.start()] + 'viewBox="0.794 0.794 15.345 15.345"' + tag[vb_m.end() :]
+        else:
+            return svg
+    elif WIDTH_64_RE.search(tag) and HEIGHT_64_RE.search(tag):
+        new_tag = tag[:-1] + ' viewBox="3 3 58 58">'
+    else:
+        return svg
+    return svg[: m.start()] + new_tag + svg[m.end() :]
+
+
+def transform_svg_text(svg: str, mode: str, tighten_bounds: bool = False) -> str:
     """Convert a MacTahoe SVG into a Light or Dark translucent monochromatic glass SVG."""
     def repl_hex(match: re.Match[str]) -> str:
         h = match.group(1)
@@ -257,6 +290,9 @@ def transform_svg_text(svg: str, mode: str) -> str:
             idx = out.rfind("</svg>")
             if idx != -1:
                 out = out[:idx] + "</g>" + out[idx:]
+
+    if tighten_bounds:
+        out = tighten_app_icon_viewbox(out)
 
     return out
 
@@ -323,7 +359,7 @@ Type=Scalable
                 links_written += 1
             elif entry.is_file() and entry.name.endswith(".svg"):
                 svg_text = Path(entry.path).read_text(encoding="utf-8", errors="ignore")
-                transformed = transform_svg_text(svg_text, mode)
+                transformed = transform_svg_text(svg_text, mode, tighten_bounds=(subdir == "apps/scalable"))
                 dst_path.write_text(transformed, encoding="utf-8")
                 files_written += 1
 

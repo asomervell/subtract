@@ -1,6 +1,7 @@
 use crate::cosmic_io::{
-    AutoHideMode, ClockPosition, CornerStyle, DensityOption, FrostedStrength, PanelSize,
-    SubtractState, SurfaceLook, WindowControlsStyle,
+    AutoHideMode, ClockPosition, CornerStyle, DOCK_DARK_GLASS_OPACITY, DOCK_LIGHT_GLASS_OPACITY,
+    DensityOption, DockBackground, FrostedStrength, PanelSize, SubtractState, SurfaceLook,
+    WindowControlsStyle,
 };
 use cosmic::iced::{Alignment, Background, Color, Length};
 use cosmic::prelude::*;
@@ -69,7 +70,7 @@ pub enum Message {
     SetWindowGlassOpacity(f32),
     SetPanelOpacity(f32),
     SetDockOpacity(f32),
-    SetDockLightGlass(bool),
+    SelectDockBackground(usize),
 
     // Panel & Dock
     SelectPanelSize(usize),
@@ -119,6 +120,7 @@ pub struct SubtractSettings {
     corner_labels: Vec<&'static str>,
     panel_size_labels: Vec<&'static str>,
     dock_size_labels: Vec<&'static str>,
+    dock_bg_labels: Vec<&'static str>,
     autohide_labels: Vec<&'static str>,
     clock_labels: Vec<&'static str>,
     density_labels: Vec<&'static str>,
@@ -163,7 +165,8 @@ impl cosmic::Application for SubtractSettings {
             frosted_labels: FrostedStrength::ALL.iter().map(|s| s.label()).collect(),
             corner_labels: CornerStyle::ALL.iter().map(|s| s.label()).collect(),
             panel_size_labels: PanelSize::PANEL_SIZES.iter().map(|s| s.label()).collect(),
-            dock_size_labels: PanelSize::ALL.iter().map(|s| s.label()).collect(),
+            dock_size_labels: PanelSize::DOCK_SIZES.iter().map(|s| s.dock_label()).collect(),
+            dock_bg_labels: DockBackground::ALL.iter().map(|b| b.label()).collect(),
             autohide_labels: AutoHideMode::ALL.iter().map(|m| m.label()).collect(),
             clock_labels: ClockPosition::ALL.iter().map(|s| s.label()).collect(),
             density_labels: DensityOption::ALL.iter().map(|s| s.label()).collect(),
@@ -227,16 +230,19 @@ impl cosmic::Application for SubtractSettings {
             // --- Appearance ---
             Message::SetDarkMode(v) => {
                 self.state.is_dark = v;
-                self.record_io(self.state.save_mode());
+                let res = self.state.save_mode();
+                self.record_io(res);
             }
             Message::SetAutoSwitch(v) => {
                 self.state.auto_switch = v;
-                self.record_io(self.state.save_mode());
+                let res = self.state.save_mode();
+                self.record_io(res);
             }
             Message::SetSyncWallpaper(v) => {
                 self.state.sync_subtract_wallpaper = v;
                 if v {
-                    self.record_io(self.state.save_mode());
+                    let res = self.state.save_mode();
+                    self.record_io(res);
                 }
             }
             Message::SelectIconTheme(idx) => {
@@ -295,9 +301,21 @@ impl cosmic::Application for SubtractSettings {
                 self.state.dock_opacity = (v * 100.0).round() / 100.0;
                 self.record_io(self.state.save_dock());
             }
-            Message::SetDockLightGlass(v) => {
-                self.state.dock_light_glass = v;
-                self.record_io(self.state.save_dock());
+            Message::SelectDockBackground(idx) => {
+                if let Some(&bg) = DockBackground::ALL.get(idx) {
+                    self.state.dock_background = bg;
+                    let target_dark = match bg {
+                        DockBackground::Dark => true,
+                        DockBackground::Light => false,
+                        DockBackground::ThemeDefault => self.state.is_dark,
+                    };
+                    if target_dark && self.state.dock_opacity < 0.45 {
+                        self.state.dock_opacity = DOCK_DARK_GLASS_OPACITY;
+                    } else if !target_dark && (0.65..=0.85).contains(&self.state.dock_opacity) {
+                        self.state.dock_opacity = DOCK_LIGHT_GLASS_OPACITY;
+                    }
+                    self.record_io(self.state.save_dock());
+                }
             }
 
             // --- Panel & Dock ---
@@ -320,7 +338,7 @@ impl cosmic::Application for SubtractSettings {
                 }
             }
             Message::SelectDockSize(idx) => {
-                if let Some(&size) = PanelSize::ALL.get(idx) {
+                if let Some(&size) = PanelSize::DOCK_SIZES.get(idx) {
                     self.state.dock_size = size;
                     self.record_io(self.state.save_dock());
                 }
@@ -838,7 +856,7 @@ impl SubtractSettings {
             )
             .add(
                 settings::item::builder("Floating Dock Opacity")
-                    .description("14% for sheer Liquid Glass shelf; 92% for flat")
+                    .description("18% airy light glass · 78% smoked dark glass · 92% flat")
                     .control(
                         widget::row::with_capacity(2)
                             .spacing(12)
@@ -856,9 +874,15 @@ impl SubtractSettings {
                     ),
             )
             .add(
-                settings::item::builder("Frosted Light Dock Tint")
-                    .description("Use airy translucent white glass behind dock icons (MacTahoe style)")
-                    .toggler(self.state.dock_light_glass, Message::SetDockLightGlass),
+                settings::item::builder("Dock Glass Tint")
+                    .description("Match Paper/Stone automatically or lock to deep Dark / Light glass")
+                    .control(widget::dropdown(
+                        &self.dock_bg_labels,
+                        DockBackground::ALL
+                            .iter()
+                            .position(|b| *b == self.state.dock_background),
+                        Message::SelectDockBackground,
+                    )),
             );
 
         settings::view_column(vec![
@@ -883,7 +907,7 @@ impl SubtractSettings {
         let clock_idx = ClockPosition::ALL
             .iter()
             .position(|p| *p == self.state.clock_position);
-        let dock_size_idx = PanelSize::ALL
+        let dock_size_idx = PanelSize::DOCK_SIZES
             .iter()
             .position(|s| *s == self.state.dock_size);
         let dock_autohide_idx = AutoHideMode::ALL
@@ -924,7 +948,7 @@ impl SubtractSettings {
             .title("Dock")
             .add(
                 settings::item::builder("Dock Size")
-                    .description("Includes Extra Large (XL), XXL (68px Mac Dock), and Jumbo (84px)")
+                    .description("Icon size from Medium (40px) up to XXL Mac Dock (64px) and Jumbo (72px)")
                     .control(widget::dropdown(
                         &self.dock_size_labels,
                         dock_size_idx,
@@ -962,7 +986,7 @@ impl SubtractSettings {
             dock_section = dock_section
                 .add(
                     settings::item::builder("Floating Margin")
-                        .description("Gap between dock and bottom screen edge (default: 6px)")
+                        .description("Gap between dock and bottom screen edge (default: 8px)")
                         .control(
                             widget::row::with_capacity(2)
                                 .spacing(12)
@@ -983,14 +1007,14 @@ impl SubtractSettings {
                 )
                 .add(
                     settings::item::builder("Dock Corner Radius")
-                        .description("Pill roundness override (default: 14px)")
+                        .description("Pill roundness override (default: 24px)")
                         .control(
                             widget::row::with_capacity(2)
                                 .spacing(12)
                                 .align_y(Alignment::Center)
                                 .push(
                                     widget::slider(
-                                        0..=24,
+                                        0..=32,
                                         self.state.dock_radius,
                                         Message::SetDockRadius,
                                     )

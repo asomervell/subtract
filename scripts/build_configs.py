@@ -721,6 +721,8 @@ def write_panel_configs(base_dir: Path, cfg: dict[str, Any], layout_mode: bool =
         write_text(d / "size_center", "None\n")
         write_text(d / "size_wings", "None\n")
         write_text(d / "spacing", f'{entry["spacing"]}\n')
+        if "padding_overlap" in entry:
+            write_text(d / "padding_overlap", f'{entry["padding_overlap"]:.1f}\n')
 
         br = entry.get("border_radius_override")
         pad = entry.get("padding_override")

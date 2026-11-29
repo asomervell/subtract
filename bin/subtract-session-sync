@@ -95,8 +95,8 @@ sync_theme_mode() {
     target_wp_name="foggy-dark.jpg"
   fi
 
-  # 1. Keep GTK3/GTK4/libadwaita MacTahoe symlinks synced to Light/Dark so dark mode
-  #    apps (Ghostty, Chrome, etc.) get smoked dark glass instead of white light-mode rims.
+  # 1. Keep GTK3 MacTahoe symlinks & GTK4 live @media (prefers-color-scheme) glass synced
+  #    so already-running GTK4/libadwaita apps (Ghostty, etc.) switch cleanly both ways.
   local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
   local theme_root=""
   if [[ -d "/usr/share/themes/$gtk_theme" ]]; then
@@ -108,25 +108,58 @@ sync_theme_mode() {
   fi
 
   if [[ -n "$theme_root" ]]; then
-    for gtkver in gtk-3.0 gtk-4.0; do
-      if [[ -f "$CONFIG_HOME/$gtkver/.subtract-mactahoe" && -d "$theme_root/$gtk_theme/$gtkver" ]]; then
-        for item in gtk.css gtk-dark.css assets windows-assets; do
-          local src="$theme_root/$gtk_theme/$gtkver/$item"
-          local dst="$CONFIG_HOME/$gtkver/$item"
-          if [[ -e "$src" && "$(readlink -f "$dst" 2>/dev/null || true)" != "$(readlink -f "$src" 2>/dev/null || true)" ]]; then
-            rm -rf "$dst"
-            ln -s "$src" "$dst"
-          fi
-        done
+    if [[ -f "$CONFIG_HOME/gtk-3.0/.subtract-mactahoe" && -d "$theme_root/$gtk_theme/gtk-3.0" ]]; then
+      for item in gtk.css gtk-dark.css assets windows-assets; do
+        local src="$theme_root/$gtk_theme/gtk-3.0/$item"
+        local dst="$CONFIG_HOME/gtk-3.0/$item"
+        if [[ -e "$src" && "$(readlink -f "$dst" 2>/dev/null || true)" != "$(readlink -f "$src" 2>/dev/null || true)" ]]; then
+          rm -rf "$dst"
+          ln -s "$src" "$dst"
+        fi
+      done
+    fi
+
+    if [[ -f "$CONFIG_HOME/gtk-4.0/.subtract-mactahoe" && -f "$theme_root/MacTahoe-Light/gtk-4.0/gtk.css" && -f "$theme_root/MacTahoe-Dark/gtk-4.0/gtk.css" ]]; then
+      local gtk4_css="$CONFIG_HOME/gtk-4.0/gtk.css"
+      if [[ -L "$gtk4_css" ]] || ! head -n 1 "$gtk4_css" 2>/dev/null | grep -qF "/* subtract-adaptive-gtk4 */"; then
+        rm -f "$gtk4_css"
+        {
+          printf '/* subtract-adaptive-gtk4 */\n'
+          printf '@media (prefers-color-scheme: light) {\n'
+          cat "$theme_root/MacTahoe-Light/gtk-4.0/gtk.css"
+          printf '\n}\n@media (prefers-color-scheme: dark) {\n'
+          cat "$theme_root/MacTahoe-Dark/gtk-4.0/gtk.css"
+          printf '\n}\n'
+        } > "$gtk4_css"
       fi
-    done
+      for item in gtk-dark.css assets windows-assets; do
+        local src="$theme_root/MacTahoe-Dark/gtk-4.0/$item"
+        local dst="$CONFIG_HOME/gtk-4.0/$item"
+        if [[ -e "$src" && ! -e "$dst" ]]; then
+          rm -rf "$dst"
+          ln -s "$src" "$dst"
+        fi
+      done
+    fi
   fi
 
   if command -v gsettings >/dev/null 2>&1; then
-    local cur_gtk
+    local cur_gtk cur_icon target_icon=""
     cur_gtk="$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null || true)"
     if [[ "$cur_gtk" != "'$gtk_theme'" ]]; then
       gsettings set org.gnome.desktop.interface gtk-theme "$gtk_theme" 2>/dev/null || true
+    fi
+    cur_icon="$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null || true)"
+    case "$cur_icon" in
+      "'MacTahoe-Glass-Light'"|"'MacTahoe-Glass-Dark'")
+        if [[ "$is_dark" == "true" ]]; then target_icon="MacTahoe-Glass-Dark"; else target_icon="MacTahoe-Glass-Light"; fi
+        ;;
+      "'Subtract-Glass-Light'"|"'Subtract-Glass-Dark'")
+        if [[ "$is_dark" == "true" ]]; then target_icon="Subtract-Glass-Dark"; else target_icon="Subtract-Glass-Light"; fi
+        ;;
+    esac
+    if [[ -n "$target_icon" && "$cur_icon" != "'$target_icon'" ]]; then
+      gsettings set org.gnome.desktop.interface icon-theme "$target_icon" 2>/dev/null || true
     fi
   fi
 
@@ -173,6 +206,26 @@ sync_theme_mode() {
     sampling_method: Alphanumeric,
 )
 EOF
+    fi
+  fi
+
+  # 4. Sync floating dock glass opacity between airy light glass (0.18) and deep smoked dark glass (0.78)
+  #    whenever the dock background follows the active theme (ThemeDefault).
+  local dock_dir="$CONFIG_HOME/cosmic/com.system76.CosmicPanel.Dock/v1"
+  if [[ -f "$dock_dir/background" && -f "$dock_dir/opacity" ]]; then
+    local dock_bg dock_op
+    dock_bg="$(tr -d '[:space:]' < "$dock_dir/background" 2>/dev/null || true)"
+    dock_op="$(tr -d '[:space:]' < "$dock_dir/opacity" 2>/dev/null || true)"
+    if [[ "$dock_bg" == "ThemeDefault" && -n "$dock_op" ]]; then
+      if [[ "$is_dark" == "true" ]]; then
+        if awk -v op="$dock_op" 'BEGIN { exit !(op < 0.45) }' 2>/dev/null; then
+          printf '0.78\n' > "$dock_dir/opacity"
+        fi
+      else
+        if awk -v op="$dock_op" 'BEGIN { exit !(op >= 0.65 && op <= 0.85) }' 2>/dev/null; then
+          printf '0.18\n' > "$dock_dir/opacity"
+        fi
+      fi
     fi
   fi
 }

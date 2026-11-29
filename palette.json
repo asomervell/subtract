@@ -109,15 +109,17 @@
     ]
   },
   "dock": {
-    "size": "Custom(68)",
-    "background": "Light",
-    "opacity": 0.14,
+    "size": "Custom(92)",
+    "background": "ThemeDefault",
+    "opacity": 0.18,
+    "opacity_dark": 0.78,
     "expand_to_edges": false,
     "anchor_gap": true,
     "margin": 8,
     "spacing": 0,
-    "padding_override": 2,
-    "border_radius_override": 22,
+    "padding_override": 0,
+    "padding_overlap": 1.0,
+    "border_radius_override": 24,
     "border_width": 0.0,
     "autohide": "Always",
     "plugins_center": [

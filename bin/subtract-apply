@@ -58,6 +58,9 @@ if [[ "$EXISTING_IS_DARK" == "true" || "$EXISTING_IS_DARK" == "false" ]]; then
   elif [[ "$EXISTING_IS_DARK" == "false" && -f "$TARGET_DIR/com.system76.CosmicBackground.Light/v1/all" ]]; then
     cp -f "$TARGET_DIR/com.system76.CosmicBackground.Light/v1/all" "$TARGET_DIR/com.system76.CosmicBackground/v1/all"
   fi
+  if [[ "$EXISTING_IS_DARK" == "true" && -d "$TARGET_DIR/com.system76.CosmicPanel.Dock/v1" ]]; then
+    printf '0.78\n' > "$TARGET_DIR/com.system76.CosmicPanel.Dock/v1/opacity"
+  fi
 fi
 
 # 0. When running from source without the .deb installed yet, mirror wallpapers to user data dir
@@ -199,19 +202,45 @@ elif grep -qi "parallels" /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product
 fi
 
 if [[ -n "$THEME_ROOT" && -d "$THEME_ROOT/$GTK_THEME_NAME" ]]; then
-  echo "Activating $GTK_THEME_NAME (GTK3/GTK4/libadwaita glass + macOS traffic lights) ..."
-  for gtkver in gtk-3.0 gtk-4.0; do
-    if [[ -d "$THEME_ROOT/$GTK_THEME_NAME/$gtkver" ]]; then
-      mkdir -p "$CONFIG_HOME/$gtkver"
-      for item in gtk.css gtk-dark.css assets windows-assets; do
-        if [[ -e "$THEME_ROOT/$GTK_THEME_NAME/$gtkver/$item" ]]; then
-          rm -rf "$CONFIG_HOME/$gtkver/$item"
-          ln -s "$THEME_ROOT/$GTK_THEME_NAME/$gtkver/$item" "$CONFIG_HOME/$gtkver/$item"
-        fi
-      done
-      touch "$CONFIG_HOME/$gtkver/.subtract-mactahoe"
-    fi
-  done
+  echo "Activating $GTK_THEME_NAME (GTK3/GTK4/libadwaita live Light/Dark glass + macOS traffic lights) ..."
+  if [[ -d "$THEME_ROOT/$GTK_THEME_NAME/gtk-3.0" ]]; then
+    mkdir -p "$CONFIG_HOME/gtk-3.0"
+    for item in gtk.css gtk-dark.css assets windows-assets; do
+      if [[ -e "$THEME_ROOT/$GTK_THEME_NAME/gtk-3.0/$item" ]]; then
+        rm -rf "$CONFIG_HOME/gtk-3.0/$item"
+        ln -s "$THEME_ROOT/$GTK_THEME_NAME/gtk-3.0/$item" "$CONFIG_HOME/gtk-3.0/$item"
+      fi
+    done
+    touch "$CONFIG_HOME/gtk-3.0/.subtract-mactahoe"
+  fi
+  if [[ -d "$THEME_ROOT/MacTahoe-Light/gtk-4.0" && -d "$THEME_ROOT/MacTahoe-Dark/gtk-4.0" ]]; then
+    mkdir -p "$CONFIG_HOME/gtk-4.0"
+    rm -rf "$CONFIG_HOME/gtk-4.0/gtk.css"
+    {
+      printf '/* subtract-adaptive-gtk4 */\n'
+      printf '@media (prefers-color-scheme: light) {\n'
+      cat "$THEME_ROOT/MacTahoe-Light/gtk-4.0/gtk.css"
+      printf '\n}\n@media (prefers-color-scheme: dark) {\n'
+      cat "$THEME_ROOT/MacTahoe-Dark/gtk-4.0/gtk.css"
+      printf '\n}\n'
+    } > "$CONFIG_HOME/gtk-4.0/gtk.css"
+    for item in gtk-dark.css assets windows-assets; do
+      if [[ -e "$THEME_ROOT/MacTahoe-Dark/gtk-4.0/$item" ]]; then
+        rm -rf "$CONFIG_HOME/gtk-4.0/$item"
+        ln -s "$THEME_ROOT/MacTahoe-Dark/gtk-4.0/$item" "$CONFIG_HOME/gtk-4.0/$item"
+      fi
+    done
+    touch "$CONFIG_HOME/gtk-4.0/.subtract-mactahoe"
+  elif [[ -d "$THEME_ROOT/$GTK_THEME_NAME/gtk-4.0" ]]; then
+    mkdir -p "$CONFIG_HOME/gtk-4.0"
+    for item in gtk.css gtk-dark.css assets windows-assets; do
+      if [[ -e "$THEME_ROOT/$GTK_THEME_NAME/gtk-4.0/$item" ]]; then
+        rm -rf "$CONFIG_HOME/gtk-4.0/$item"
+        ln -s "$THEME_ROOT/$GTK_THEME_NAME/gtk-4.0/$item" "$CONFIG_HOME/gtk-4.0/$item"
+      fi
+    done
+    touch "$CONFIG_HOME/gtk-4.0/.subtract-mactahoe"
+  fi
 fi
 
 if command -v gsettings >/dev/null 2>&1; then

@@ -193,6 +193,44 @@ impl CornerStyle {
     }
 }
 
+pub const DOCK_LIGHT_GLASS_OPACITY: f32 = 0.18;
+pub const DOCK_DARK_GLASS_OPACITY: f32 = 0.78;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DockBackground {
+    ThemeDefault,
+    Dark,
+    Light,
+}
+
+impl DockBackground {
+    pub const ALL: &'static [Self] = &[Self::ThemeDefault, Self::Dark, Self::Light];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::ThemeDefault => "ThemeDefault",
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ThemeDefault => "Match Theme (Paper / Stone)",
+            Self::Dark => "Dark Smoked Glass",
+            Self::Light => "Light Frosted Glass",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "Dark" => Self::Dark,
+            "Light" => Self::Light,
+            _ => Self::ThemeDefault,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PanelSize {
     XS,
@@ -206,15 +244,7 @@ pub enum PanelSize {
 
 impl PanelSize {
     pub const PANEL_SIZES: &'static [Self] = &[Self::XS, Self::S, Self::M, Self::L];
-    pub const ALL: &'static [Self] = &[
-        Self::XS,
-        Self::S,
-        Self::M,
-        Self::L,
-        Self::XL,
-        Self::XXL,
-        Self::Jumbo,
-    ];
+    pub const DOCK_SIZES: &'static [Self] = &[Self::M, Self::L, Self::XL, Self::XXL, Self::Jumbo];
 
     pub fn as_ron(self) -> &'static str {
         match self {
@@ -223,8 +253,10 @@ impl PanelSize {
             Self::M => "M",
             Self::L => "L",
             Self::XL => "XL",
-            Self::XXL => "Custom(68)",
-            Self::Jumbo => "Custom(84)",
+            // COSMIC PanelSize::Custom(s) sets icon_size = (s / 4 * 4) * 7 / 10:
+            // Custom(92) => 64px icons; Custom(104) => 72px icons.
+            Self::XXL => "Custom(92)",
+            Self::Jumbo => "Custom(104)",
         }
     }
 
@@ -235,8 +267,20 @@ impl PanelSize {
             Self::M => "Medium (M)",
             Self::L => "Large (L)",
             Self::XL => "Extra Large (XL)",
-            Self::XXL => "XXL — Mac Dock (68px)",
-            Self::Jumbo => "Jumbo (84px)",
+            Self::XXL => "XXL — Mac Dock (64px)",
+            Self::Jumbo => "Jumbo (72px)",
+        }
+    }
+
+    pub fn dock_label(self) -> &'static str {
+        match self {
+            Self::XS => "Extra Small (24px)",
+            Self::S => "Small (32px)",
+            Self::M => "Medium (40px)",
+            Self::L => "Large (48px)",
+            Self::XL => "Extra Large (56px)",
+            Self::XXL => "XXL — Mac Dock (64px)",
+            Self::Jumbo => "Jumbo (72px)",
         }
     }
 
@@ -251,12 +295,16 @@ impl PanelSize {
             _ => {
                 if let Some(inner) = t.strip_prefix("Custom(").and_then(|r| r.strip_suffix(')')) {
                     if let Ok(px) = inner.trim().parse::<u32>() {
-                        if px >= 76 {
+                        if px >= 98 {
                             return Self::Jumbo;
-                        } else if px >= 60 {
+                        } else if px >= 86 {
                             return Self::XXL;
-                        } else if px >= 52 {
+                        } else if px >= 76 {
                             return Self::XL;
+                        } else if px >= 64 {
+                            return Self::L;
+                        } else {
+                            return Self::M;
                         }
                     }
                 }
@@ -373,7 +421,7 @@ pub struct SubtractState {
     pub window_glass_opacity: f32,
     pub panel_opacity: f32,
     pub dock_opacity: f32,
-    pub dock_light_glass: bool,
+    pub dock_background: DockBackground,
 
     // Panel & Dock
     pub panel_size: PanelSize,
@@ -726,6 +774,46 @@ fn resolve_subtract_wallpaper(primary: &str, fallback: &str) -> Option<String> {
     None
 }
 
+fn write_adaptive_gtk4_css(root: &Path, dst_dir: &Path) {
+    let light_css_path = root.join("MacTahoe-Light/gtk-4.0/gtk.css");
+    let dark_css_path = root.join("MacTahoe-Dark/gtk-4.0/gtk.css");
+    let dst_css = dst_dir.join("gtk.css");
+
+    // Generate live Light/Dark adaptive @media CSS once (or upgrade legacy single-mode symlink)
+    let needs_write = match fs::symlink_metadata(&dst_css) {
+        Ok(meta) if meta.file_type().is_symlink() => true,
+        Ok(_) => fs::read_to_string(&dst_css)
+            .map(|s| !s.starts_with("/* subtract-adaptive-gtk4 */"))
+            .unwrap_or(true),
+        Err(_) => true,
+    };
+
+    if needs_write
+        && let (Ok(light_css), Ok(dark_css)) = (
+            fs::read_to_string(&light_css_path),
+            fs::read_to_string(&dark_css_path),
+        )
+    {
+        let _ = fs::remove_file(&dst_css);
+        let combined = format!(
+            "/* subtract-adaptive-gtk4 */\n@media (prefers-color-scheme: light) {{\n{light_css}\n}}\n@media (prefers-color-scheme: dark) {{\n{dark_css}\n}}\n"
+        );
+        let _ = fs::write(&dst_css, combined);
+    }
+
+    // Ensure gtk-dark.css, assets, and windows-assets symlinks exist
+    let src_dark_dir = root.join("MacTahoe-Dark/gtk-4.0");
+    for item in ["gtk-dark.css", "assets", "windows-assets"] {
+        let src = src_dark_dir.join(item);
+        let dst = dst_dir.join(item);
+        if src.exists() && !dst.exists() {
+            let _ = fs::remove_file(&dst).or_else(|_| fs::remove_dir_all(&dst));
+            #[cfg(unix)]
+            let _ = std::os::unix::fs::symlink(&src, &dst);
+        }
+    }
+}
+
 fn sync_gtk_theme_mode(is_dark: bool) {
     let gtk_theme = if is_dark {
         "MacTahoe-Dark"
@@ -764,20 +852,25 @@ fn sync_gtk_theme_mode(is_dark: bool) {
     .find(|r| r.join(gtk_theme).is_dir());
 
     if let Some(root) = theme_root {
-        for gtkver in ["gtk-3.0", "gtk-4.0"] {
-            let dst_dir = config_home.join(gtkver);
-            let src_dir = root.join(gtk_theme).join(gtkver);
-            if dst_dir.join(".subtract-mactahoe").is_file() && src_dir.is_dir() {
-                for item in ["gtk.css", "gtk-dark.css", "assets", "windows-assets"] {
-                    let src = src_dir.join(item);
-                    let dst = dst_dir.join(item);
-                    if src.exists() {
-                        let _ = fs::remove_file(&dst).or_else(|_| fs::remove_dir_all(&dst));
-                        #[cfg(unix)]
-                        let _ = std::os::unix::fs::symlink(&src, &dst);
-                    }
+        // GTK3 swaps per-mode symlinks; GTK4 uses a single live @media (prefers-color-scheme)
+        // gtk.css so already-running GTK4/libadwaita apps (Ghostty, etc.) flip both ways live.
+        let dst_gtk3 = config_home.join("gtk-3.0");
+        let src_gtk3 = root.join(gtk_theme).join("gtk-3.0");
+        if dst_gtk3.join(".subtract-mactahoe").is_file() && src_gtk3.is_dir() {
+            for item in ["gtk.css", "gtk-dark.css", "assets", "windows-assets"] {
+                let src = src_gtk3.join(item);
+                let dst = dst_gtk3.join(item);
+                if src.exists() {
+                    let _ = fs::remove_file(&dst).or_else(|_| fs::remove_dir_all(&dst));
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(&src, &dst);
                 }
             }
+        }
+
+        let dst_gtk4 = config_home.join("gtk-4.0");
+        if dst_gtk4.join(".subtract-mactahoe").is_file() {
+            write_adaptive_gtk4_css(&root, &dst_gtk4);
         }
     }
 
@@ -792,6 +885,38 @@ fn sync_gtk_theme_mode(is_dark: bool) {
             color_scheme,
         ])
         .status();
+
+    // Sync paired Light/Dark GTK icon theme so symbolic headerbar icons match the active theme
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+        .output()
+    {
+        let cur = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .trim_matches('\'')
+            .to_string();
+        let next_icon = match cur.as_str() {
+            "MacTahoe-Glass-Light" | "MacTahoe-Glass-Dark" => Some(if is_dark {
+                "MacTahoe-Glass-Dark"
+            } else {
+                "MacTahoe-Glass-Light"
+            }),
+            "Subtract-Glass-Light" | "Subtract-Glass-Dark" => Some(if is_dark {
+                "Subtract-Glass-Dark"
+            } else {
+                "Subtract-Glass-Light"
+            }),
+            _ => None,
+        };
+        if let Some(icon_name) = next_icon
+            && icon_name != cur
+        {
+            let _ = std::process::Command::new("gsettings")
+                .args(["set", "org.gnome.desktop.interface", "icon-theme", icon_name])
+                .status();
+        }
+    }
+
     let _ = std::process::Command::new("flatpak")
         .args([
             "override",
@@ -873,14 +998,20 @@ impl SubtractState {
             0.0,
         )
         .clamp(0.0, 1.0);
+        let default_dock_opacity = if is_dark {
+            DOCK_DARK_GLASS_OPACITY
+        } else {
+            DOCK_LIGHT_GLASS_OPACITY
+        };
         let dock_opacity = parse_f32(
             read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "opacity"),
-            0.14,
+            default_dock_opacity,
         )
         .clamp(0.0, 1.0);
-        let dock_light_glass = read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "background")
-            .map(|s| s.trim() == "Light")
-            .unwrap_or(true);
+        let dock_background =
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "background")
+                .map(|s| DockBackground::from_ron(&s))
+                .unwrap_or(DockBackground::ThemeDefault);
 
         let panel_size = read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "size")
             .map(|s| PanelSize::from_ron(&s))
@@ -904,14 +1035,14 @@ impl SubtractState {
 
         let dock_size = read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "size")
             .map(|s| PanelSize::from_ron(&s))
-            .unwrap_or(PanelSize::S);
+            .unwrap_or(PanelSize::XXL);
         let dock_floating = parse_bool(
             read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "anchor_gap"),
             true,
         );
         let raw_margin = parse_u32(
             read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "margin"),
-            6,
+            8,
         )
         .min(20);
         let raw_radius = parse_opt_u32(
@@ -921,17 +1052,17 @@ impl SubtractState {
                 "v1",
                 "border_radius_override",
             ),
-            14,
+            24,
         )
-        .min(28);
+        .min(32);
         // Keep Subtract's floating defaults ready if currently docked edge-to-edge
         let dock_margin = if !dock_floating && raw_margin == 0 {
-            6
+            8
         } else {
             raw_margin
         };
         let dock_radius = if !dock_floating && raw_radius == 0 {
-            14
+            24
         } else {
             raw_radius
         };
@@ -1002,7 +1133,7 @@ impl SubtractState {
             window_glass_opacity,
             panel_opacity,
             dock_opacity,
-            dock_light_glass,
+            dock_background,
             panel_size,
             clock_position,
             panel_autohide,
@@ -1043,7 +1174,7 @@ impl SubtractState {
         Ok(())
     }
 
-    pub fn save_mode(&self) -> io::Result<()> {
+    pub fn save_mode(&mut self) -> io::Result<()> {
         let root = config_root();
         write_ron_key(
             &root,
@@ -1062,6 +1193,31 @@ impl SubtractState {
 
         // Keep GTK3/GTK4/libadwaita MacTahoe symlinks & gsettings synced with Paper/Stone
         sync_gtk_theme_mode(self.is_dark);
+
+        // Keep dock glass translucency deep in Dark mode and airy in Light mode when matching theme
+        if self.dock_background == DockBackground::ThemeDefault {
+            if self.is_dark && self.dock_opacity < 0.45 {
+                self.dock_opacity = DOCK_DARK_GLASS_OPACITY;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicPanel.Dock",
+                    "v1",
+                    "opacity",
+                    &format!("{:.2}", self.dock_opacity),
+                )?;
+            } else if !self.is_dark
+                && (0.65..=0.85).contains(&self.dock_opacity)
+            {
+                self.dock_opacity = DOCK_LIGHT_GLASS_OPACITY;
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicPanel.Dock",
+                    "v1",
+                    "opacity",
+                    &format!("{:.2}", self.dock_opacity),
+                )?;
+            }
+        }
 
         if self.sync_subtract_wallpaper {
             let light_wp = resolve_subtract_wallpaper("foggy-light.jpg", "subtract-paper.png");
@@ -1158,7 +1314,7 @@ impl SubtractState {
                 self.frosted_maximized_apps = false;
                 self.panel_opacity = 0.96;
                 self.dock_opacity = 0.92;
-                self.dock_light_glass = false;
+                self.dock_background = DockBackground::ThemeDefault;
             }
             SurfaceLook::LiquidGlass => {
                 self.frosted_strength = FrostedStrength::High2;
@@ -1167,9 +1323,13 @@ impl SubtractState {
                 self.frosted_applets = true;
                 self.frosted_system_interface = true;
                 self.window_glass_opacity = 0.52;
-                self.panel_opacity = 0.0;
-                self.dock_opacity = 0.24;
-                self.dock_light_glass = false;
+                self.panel_opacity = 0.24;
+                self.dock_opacity = if self.is_dark {
+                    DOCK_DARK_GLASS_OPACITY
+                } else {
+                    DOCK_LIGHT_GLASS_OPACITY
+                };
+                self.dock_background = DockBackground::ThemeDefault;
             }
         }
         self.save_frosted()?;
@@ -1292,19 +1452,10 @@ impl SubtractState {
         let c = "com.system76.CosmicPanel.Dock";
         write_ron_key(&root, c, "v1", "size", self.dock_size.as_ron())?;
         write_ron_key(&root, c, "v1", "spacing", &self.dock_spacing.to_string())?;
-        write_ron_key(&root, c, "v1", "padding", "2")?;
-        write_ron_key(&root, c, "v1", "padding_override", "Some(2)")?;
-        write_ron_key(
-            &root,
-            c,
-            "v1",
-            "background",
-            if self.dock_light_glass {
-                "Light"
-            } else {
-                "ThemeDefault"
-            },
-        )?;
+        write_ron_key(&root, c, "v1", "padding", "0")?;
+        write_ron_key(&root, c, "v1", "padding_override", "Some(0)")?;
+        write_ron_key(&root, c, "v1", "padding_overlap", "1.0")?;
+        write_ron_key(&root, c, "v1", "background", self.dock_background.as_ron())?;
         write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.dock_opacity))?;
         write_ron_key(&root, c, "v1", "border_width", "0.0")?;
         write_ron_key(
@@ -1532,6 +1683,19 @@ mod tests {
     fn window_controls_style_roundtrip() {
         for style in WindowControlsStyle::ALL {
             assert_eq!(WindowControlsStyle::from_ron(style.as_ron()), *style);
+        }
+    }
+
+    #[test]
+    fn dock_sizes_and_background_roundtrip() {
+        for size in PanelSize::PANEL_SIZES {
+            assert_eq!(PanelSize::from_ron(size.as_ron()), *size);
+        }
+        for size in PanelSize::DOCK_SIZES {
+            assert_eq!(PanelSize::from_ron(size.as_ron()), *size);
+        }
+        for bg in DockBackground::ALL {
+            assert_eq!(DockBackground::from_ron(bg.as_ron()), *bg);
         }
     }
 

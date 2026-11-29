@@ -130,7 +130,7 @@ def render_glass_tile(variant: str, glyph_svg: str, accent_key: str = "settings"
     )
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="3.5 3.5 57 57" width="64" height="64">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="{bg_top}" stop-opacity="{bg_top_op}"/>
