@@ -1,7 +1,7 @@
 {
   "meta": {
     "package_name": "subtract",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "dark_theme_name": "Subtract Stone",
     "light_theme_name": "Subtract Paper",
     "layout_id": "subtract-glass",

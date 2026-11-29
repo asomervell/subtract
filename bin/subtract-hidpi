@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Automatically configure 1:1 2x Retina HiDPI for Parallels / Virtual-1 displays on COSMIC.
+# Usage:
+#   subtract-hidpi          Interactive mode (prints status and guidance)
+#   subtract-hidpi --auto   Login/autostart mode (quiet unless applying or warning)
+
+AUTO_MODE=0
+if [[ "${1:-}" == "--auto" ]]; then
+  AUTO_MODE=1
+fi
+
+log() {
+  if [[ "$AUTO_MODE" -eq 0 ]]; then
+    echo "$@"
+  fi
+}
+
+is_parallels() {
+  if command -v systemd-detect-virt >/dev/null 2>&1; then
+    [[ "$(systemd-detect-virt 2>/dev/null || true)" == "parallels" ]] && return 0
+  fi
+  if grep -qi "parallels" /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+if ! command -v cosmic-randr >/dev/null 2>&1; then
+  log "subtract-hidpi: cosmic-randr not found (not running COSMIC)."
+  exit 0
+fi
+
+# Wait briefly for cosmic-comp Wayland output manager during early login autostart
+RANDR_OUT=""
+for _ in 1 2 3 4 5; do
+  if RANDR_OUT="$(cosmic-randr list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')" && [[ -n "$RANDR_OUT" ]]; then
+    break
+  fi
+  sleep 1
+done
+
+if [[ -z "$RANDR_OUT" ]]; then
+  log "subtract-hidpi: could not query displays from cosmic-randr."
+  exit 0
+fi
+
+if ! is_parallels; then
+  log "subtract-hidpi: not running in a Parallels VM; leaving display configuration untouched."
+  exit 0
+fi
+
+# Find first enabled Virtual-* output
+OUTPUT="$(printf '%s\n' "$RANDR_OUT" | awk '/^Virtual-[0-9]+ \(enabled\)/ {print $1; exit}')"
+if [[ -z "$OUTPUT" ]]; then
+  log "subtract-hidpi: no enabled Virtual-* display found."
+  exit 0
+fi
+
+# Extract block for this output
+BLOCK="$(printf '%s\n' "$RANDR_OUT" | awk -v out="$OUTPUT" '
+  $0 ~ "^" out " \\(" { in_block=1; print; next }
+  in_block && /^[^ ]/ { exit }
+  in_block { print }
+')"
+
+CUR_SCALE="$(printf '%s\n' "$BLOCK" | awk '/^[[:space:]]+Scale:/ {print $2; exit}')"
+CUR_MODE="$(printf '%s\n' "$BLOCK" | awk '/\(current\)/ {print $1; exit}')"
+PREF_MODE="$(printf '%s\n' "$BLOCK" | awk '/\(preferred\)/ {print $1; exit}')"
+
+# Check kernel DRM top mode (Parallels updates this on window resize / fullscreen)
+DRM_TOP=""
+for mfile in /sys/class/drm/card*-"$OUTPUT"/modes; do
+  if [[ -r "$mfile" ]]; then
+    DRM_TOP="$(head -n 1 "$mfile" 2>/dev/null || true)"
+    break
+  fi
+done
+
+parse_dims() {
+  local mode="$1"
+  local w="${mode%x*}"
+  local h="${mode#*x}"
+  if [[ "$w" =~ ^[0-9]+$ ]] && [[ "$h" =~ ^[0-9]+$ ]]; then
+    printf '%s %s\n' "$w" "$h"
+  else
+    printf '0 0\n'
+  fi
+}
+
+read -r PREF_W PREF_H <<<"$(parse_dims "${PREF_MODE:-}")"
+read -r DRM_W DRM_H <<<"$(parse_dims "${DRM_TOP:-}")"
+
+is_hidpi_dims() {
+  local w="$1" h="$2"
+  (( w >= 2400 || h >= 1500 ))
+}
+
+# Case 1: cosmic-randr sees a HiDPI preferred Retina mode -> lock to 1:1 @ 200%
+if is_hidpi_dims "$PREF_W" "$PREF_H"; then
+  if [[ "$CUR_MODE" == "$PREF_MODE" && "$CUR_SCALE" == "200%" ]]; then
+    log "subtract-hidpi: $OUTPUT is already at pixel-perfect 2x Retina ($PREF_MODE @ 200%)."
+  else
+    echo "subtract-hidpi: setting $OUTPUT to $PREF_MODE @ 200% (1:1 Retina)..."
+    cosmic-randr mode "$OUTPUT" "$PREF_W" "$PREF_H" --scale 2
+  fi
+
+  if [[ -n "$DRM_TOP" && "$DRM_TOP" != "$PREF_MODE" ]] && is_hidpi_dims "$DRM_W" "$DRM_H"; then
+    log "subtract-hidpi: note — Parallels window resized to $DRM_TOP; log out and back in to snap to it automatically."
+  fi
+  exit 0
+fi
+
+# Case 2: Parallels DRM already has a Retina mode, but cosmic-comp hasn't refreshed its mode list yet
+if is_hidpi_dims "$DRM_W" "$DRM_H"; then
+  # If stuck on tiny 1024x768 @ 100%, apply a clean 2x fallback right now
+  if [[ "$CUR_SCALE" != "200%" ]] && printf '%s\n' "$BLOCK" | grep -q "2560x1600"; then
+    echo "subtract-hidpi: setting temporary 2560x1600 @ 200% on $OUTPUT..."
+    cosmic-randr mode "$OUTPUT" 2560 1600 --scale 2
+  fi
+  echo "subtract-hidpi: Parallels is advertising Retina mode $DRM_TOP, which COSMIC loads at login."
+  echo "  -> Keep your window/fullscreen size, log out and back in, and Subtract will lock $DRM_TOP @ 200% automatically."
+  exit 0
+fi
+
+# Case 3: Parallels is still advertising a 1x Scaled resolution
+if [[ "$AUTO_MODE" -eq 0 ]]; then
+  echo "subtract-hidpi: $OUTPUT preferred mode is ${PREF_MODE:-unknown} (not Retina)."
+  echo "  -> In Parallels on macOS: VM Configure -> Hardware -> Graphics -> Resolution -> 'Best for Retina display', then restart the VM."
+fi

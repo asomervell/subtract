@@ -2,9 +2,12 @@
 set -euo pipefail
 
 # Apply Subtract configs to the current user's ~/.config/cosmic
-# Automatically backs up existing user config once before overwriting.
+# Automatically backs up existing user config once before overwriting,
+# and applies safe ARM64 / Parallels polish when detected.
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 TARGET_DIR="$CONFIG_HOME/cosmic"
 BACKUP_ROOT="$CONFIG_HOME/subtract-backups"
 
@@ -30,5 +33,50 @@ fi
 
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
+
+# Clear stale COSMIC Store cache on ARM64 when amd64 catalog has been diverted
+if [[ "$(dpkg --print-architecture 2>/dev/null || true)" == "arm64" ]] && \
+   [[ ! -e "/usr/share/app-info/yaml/pop_artful-extra_amd64.yml.gz" ]] && \
+   [[ -d "$CACHE_HOME/cosmic-store" ]]; then
+  echo "Refreshing ARM64 COSMIC Store cache ..."
+  pkill -x cosmic-store 2>/dev/null || true
+  rm -rf "$CACHE_HOME/cosmic-store/packagekit" "$CACHE_HOME/cosmic-store/explore_cache.bin.zst"
+fi
+
+# On Parallels / virtio-gpu, override Chrome launcher with --disable-gpu so it runs
+# natively on Wayland (avoids zwp_linux_dmabuf crash and gets crisp 2x HiDPI).
+IS_PARALLELS=0
+if command -v systemd-detect-virt >/dev/null 2>&1 && \
+   [[ "$(systemd-detect-virt 2>/dev/null || true)" == "parallels" ]]; then
+  IS_PARALLELS=1
+elif grep -qi "parallels" /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null; then
+  IS_PARALLELS=1
+fi
+
+SYS_CHROME_DESKTOP="/usr/share/applications/google-chrome.desktop"
+USER_APP_DIR="$DATA_HOME/applications"
+USER_CHROME_DESKTOP="$USER_APP_DIR/google-chrome.desktop"
+
+if [[ "$IS_PARALLELS" -eq 1 ]] && [[ -f "$SYS_CHROME_DESKTOP" ]]; then
+  mkdir -p "$USER_APP_DIR"
+  if [[ -f "$USER_CHROME_DESKTOP" ]] && \
+     ! grep -q "^# Managed by subtract-apply$" "$USER_CHROME_DESKTOP" && \
+     [[ ! -f "$BACKUP_ROOT/google-chrome.desktop.orig" ]]; then
+    cp -a "$USER_CHROME_DESKTOP" "$BACKUP_ROOT/google-chrome.desktop.orig"
+  fi
+  echo "Configuring Google Chrome for native Wayland HiDPI on Parallels ..."
+  {
+    echo "# Managed by subtract-apply"
+    sed 's|^Exec=/usr/bin/google-chrome-stable|Exec=/usr/bin/google-chrome-stable --disable-gpu|' "$SYS_CHROME_DESKTOP"
+  } > "$USER_CHROME_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+fi
+
+# Apply 2x Retina HiDPI if running in Parallels
+if [[ -x "/usr/bin/subtract-hidpi" ]]; then
+  /usr/bin/subtract-hidpi || true
+elif [[ -x "$SCRIPT_DIR/subtract-hidpi" ]]; then
+  "$SCRIPT_DIR/subtract-hidpi" || true
+fi
 
 echo "Done! COSMIC reloads most settings live; log out and back in if panels or titlebars need a full refresh."

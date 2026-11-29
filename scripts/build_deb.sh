@@ -19,6 +19,7 @@ mkdir -p \
   "$STAGE/usr/share/cosmic-layouts/$LAYOUT_ID" \
   "$STAGE/usr/bin" \
   "$STAGE/etc/environment.d" \
+  "$STAGE/etc/xdg/autostart" \
   "$STAGE/etc/skel/.config/cosmic" \
   "$DIST"
 
@@ -41,10 +42,25 @@ cp -a "$ROOT/generated/cosmic/." "$STAGE/etc/skel/.config/cosmic/"
 cat > "$STAGE/etc/environment.d/90-${PKG_NAME}.conf" <<EOF
 XDG_DATA_DIRS=/usr/share/${PKG_NAME}:/usr/local/share:/usr/share
 EOF
+chmod 0644 "$STAGE/etc/environment.d/90-${PKG_NAME}.conf"
 
 # 6. Helper CLI commands for existing users
 install -m 0755 "$ROOT/bin/${PKG_NAME}-apply" "$STAGE/usr/bin/${PKG_NAME}-apply"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-revert" "$STAGE/usr/bin/${PKG_NAME}-revert"
+install -m 0755 "$ROOT/bin/${PKG_NAME}-hidpi" "$STAGE/usr/bin/${PKG_NAME}-hidpi"
+
+# 6b. Login autostart helper to keep Parallels Retina displays locked to 1:1 @ 200%
+cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-hidpi.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Subtract Parallels HiDPI Helper
+Comment=Automatically sets 1:1 2x Retina scale on Parallels virtual displays
+Exec=/usr/bin/${PKG_NAME}-hidpi --auto
+OnlyShowIn=COSMIC;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+chmod 0644 "$STAGE/etc/xdg/autostart/${PKG_NAME}-hidpi.desktop"
 
 # 7. Debian package metadata
 cat > "$STAGE/DEBIAN/control" <<EOF
@@ -54,24 +70,54 @@ Section: x11
 Priority: optional
 Architecture: all
 Maintainer: Andrew <andrew@localhost>
+Homepage: https://github.com/asomervell/subtract
 Recommends: fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC
  A calm, distraction-free, pointer-first aesthetic for Pop!_OS COSMIC:
  translucent frosted glass, ultra-clean Inter + JetBrains Mono typography,
  floating windows without thick active borders, compact titlebars,
  natural trackpad scrolling, deduplicated menu bar + floating glass dock,
- native Subtract Dark/Light Theme Bundles, and safe apply/revert helpers.
+ native Subtract Dark/Light Theme Bundles, automatic Parallels 2x Retina
+ HiDPI + ARM64 store polish, and safe apply/revert helpers.
 EOF
 
 cat > "$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
+
+AMD64_APPSTREAM="/usr/share/app-info/yaml/pop_artful-extra_amd64.yml.gz"
+AMD64_DIVERT="/usr/share/doc/appstream-data-pop/pop_artful-extra_amd64.yml.gz.disabled"
+
+# On ARM64, hide amd64-only Pop!_OS catalog entries from COSMIC Store (survives apt upgrades)
+if [ "$1" = "configure" ] && [ "$(dpkg --print-architecture)" = "arm64" ]; then
+  if [ -e "$AMD64_APPSTREAM" ] && [ -z "$(dpkg-divert --list "$AMD64_APPSTREAM" 2>/dev/null)" ]; then
+    mkdir -p "$(dirname "$AMD64_DIVERT")"
+    dpkg-divert --package subtract --rename --divert "$AMD64_DIVERT" --add "$AMD64_APPSTREAM" >/dev/null
+    echo "Subtract: hid amd64-only COSMIC Store catalog entries on ARM64."
+  fi
+fi
+
 echo "Subtract installed!"
 echo "  - New users receive Subtract defaults automatically."
 echo "  - Existing users can run: subtract-apply"
+echo "  - Parallels 2x Retina:    subtract-hidpi (also runs automatically at login)"
 echo "  - To roll back anytime:   subtract-revert"
 EOF
 chmod 0755 "$STAGE/DEBIAN/postinst"
+
+cat > "$STAGE/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+
+AMD64_APPSTREAM="/usr/share/app-info/yaml/pop_artful-extra_amd64.yml.gz"
+
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+  if [ "$(dpkg-divert --listpackage "$AMD64_APPSTREAM" 2>/dev/null)" = "subtract" ]; then
+    dpkg-divert --package subtract --rename --remove "$AMD64_APPSTREAM" >/dev/null
+  fi
+fi
+EOF
+chmod 0755 "$STAGE/DEBIAN/postrm"
 
 find "$STAGE" -type d -exec chmod 0755 {} +
 

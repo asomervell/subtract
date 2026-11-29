@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Revert current user's ~/.config/cosmic to the initial pre-Subtract backup.
+# Revert current user's ~/.config/cosmic to the initial pre-Subtract backup,
+# and clean up any Subtract-managed user launcher overrides.
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 TARGET_DIR="$CONFIG_HOME/cosmic"
-INITIAL_BACKUP="$CONFIG_HOME/subtract-backups/initial"
+BACKUP_ROOT="$CONFIG_HOME/subtract-backups"
+INITIAL_BACKUP="$BACKUP_ROOT/initial"
 
 if [[ ! -d "$INITIAL_BACKUP" ]]; then
   echo "No initial backup found at $INITIAL_BACKUP." >&2
@@ -18,6 +21,20 @@ rm -rf "$TARGET_DIR"
 mkdir -p "$TARGET_DIR"
 if [[ -n "$(ls -A "$INITIAL_BACKUP" 2>/dev/null || true)" ]]; then
   cp -a "$INITIAL_BACKUP/." "$TARGET_DIR/"
+fi
+
+# Revert Subtract-managed Chrome launcher override if present
+USER_APP_DIR="$DATA_HOME/applications"
+USER_CHROME_DESKTOP="$USER_APP_DIR/google-chrome.desktop"
+if [[ -f "$BACKUP_ROOT/google-chrome.desktop.orig" ]]; then
+  echo "Restoring original Google Chrome launcher override ..."
+  mkdir -p "$USER_APP_DIR"
+  mv "$BACKUP_ROOT/google-chrome.desktop.orig" "$USER_CHROME_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+elif [[ -f "$USER_CHROME_DESKTOP" ]] && grep -q "^# Managed by subtract-apply$" "$USER_CHROME_DESKTOP"; then
+  echo "Removing Subtract-managed Google Chrome launcher override ..."
+  rm -f "$USER_CHROME_DESKTOP"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
 fi
 
 echo "Reverted! Log out and back in if any component doesn't immediately refresh."
