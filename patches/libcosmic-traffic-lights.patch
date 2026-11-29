@@ -1,0 +1,121 @@
+# Reference upstream patch for pop-os/libcosmic (tested against commit 009fb9d)
+# Adds optional left-side macOS-style traffic light window controls to HeaderBar
+# without breaking COSMIC's default right-side symbolic controls.
+
+diff --git a/src/widget/header_bar.rs b/src/widget/header_bar.rs
+--- a/src/widget/header_bar.rs
++++ b/src/widget/header_bar.rs
+@@ -370,13 +370,22 @@ impl<'a, Message: Clone + 'static> HeaderBar<'a, Message> {
+         let is_ssd = self.is_ssd;
+ 
+         // Take ownership of the regions to be packed.
+-        let start = std::mem::take(&mut self.start);
++        let mut start = std::mem::take(&mut self.start);
+         let center = std::mem::take(&mut self.center);
+         let mut end = std::mem::take(&mut self.end);
+ 
+-        // Also packs the window controls at the very end.
+-        end.push(self.window_controls(space_xxs));
++        // Read optional toolkit preference for window controls placement/style:
++        //   "cosmic_right" (default) | "traffic_lights" | "traffic_lights_mono"
++        match crate::config::window_controls_style() {
++            crate::config::WindowControlsStyle::TrafficLights => {
++                start.insert(0, self.traffic_light_controls(false));
++            }
++            crate::config::WindowControlsStyle::TrafficLightsMono => {
++                start.insert(0, self.traffic_light_controls(true));
++            }
++            crate::config::WindowControlsStyle::CosmicRight => {
++                end.push(self.window_controls(space_xxs));
++            }
++        }
+ 
+         let padding = if is_ssd {
+             [2, 8, 2, 8]
+@@ -480,6 +489,61 @@ impl<'a, Message: Clone + 'static> HeaderBar<'a, Message> {
+             .align_y(iced::Alignment::Center)
+             .into()
+     }
++
++    /// Renders macOS-style circular traffic lights (Close, Minimize, Maximize)
++    /// on the leading edge of the header bar.
++    fn traffic_light_controls(&mut self, mono_idle: bool) -> Element<'a, Message> {
++        use iced_core::{Background, Color};
++
++        let dot = |base: Color, hover: Color, pressed: Color, msg: Message| -> Element<'a, Message> {
++            let style_for = move |bg: Color, border_alpha: f32, is_dark: bool| -> widget::button::Style {
++                let mut s = widget::button::Style::new();
++                s.background = Some(Background::Color(bg));
++                s.border_radius = 999.0.into();
++                s.border_width = 0.75;
++                s.border_color = if is_dark {
++                    Color::from_rgba(1.0, 1.0, 1.0, border_alpha * 0.45)
++                } else {
++                    Color::from_rgba(0.0, 0.0, 0.0, border_alpha)
++                };
++                s
++            };
++
++            widget::button::custom(
++                widget::space::horizontal()
++                    .width(Length::Fixed(13.0))
++                    .height(Length::Fixed(13.0)),
++            )
++            .padding(0)
++            .width(Length::Fixed(13.0))
++            .height(Length::Fixed(13.0))
++            .on_press(msg)
++            .class(theme::Button::Custom {
++                active: Box::new(move |_focused, theme| {
++                    let is_dark = theme.cosmic().is_dark;
++                    let fill = if mono_idle || !self.focused {
++                        if is_dark {
++                            Color::from_rgba(0.96, 0.96, 0.94, 0.24)
++                        } else {
++                            Color::from_rgba(0.09, 0.09, 0.09, 0.18)
++                        }
++                    } else {
++                        base
++                    };
++                    style_for(fill, 0.18, is_dark)
++                }),
++                disabled: Box::new(move |theme| {
++                    let is_dark = theme.cosmic().is_dark;
++                    let fill = if is_dark {
++                        Color::from_rgba(0.96, 0.96, 0.94, 0.14)
++                    } else {
++                        Color::from_rgba(0.09, 0.09, 0.09, 0.10)
++                    };
++                    style_for(fill, 0.10, is_dark)
++                }),
++                hovered: Box::new(move |_focused, theme| style_for(hover, 0.28, theme.cosmic().is_dark)),
++                pressed: Box::new(move |_focused, theme| style_for(pressed, 0.34, theme.cosmic().is_dark)),
++            })
++            .into()
++        };
++
++        widget::row::with_capacity(3)
++            .push_maybe(self.on_close.take().map(|m| dot(
++                Color::from_rgb8(0xFF, 0x5F, 0x56),
++                Color::from_rgb8(0xFF, 0x41, 0x36),
++                Color::from_rgb8(0xE0, 0x44, 0x3E),
++                m,
++            )))
++            .push_maybe(self.on_minimize.take().map(|m| dot(
++                Color::from_rgb8(0xFF, 0xBD, 0x2E),
++                Color::from_rgb8(0xFF, 0xA7, 0x00),
++                Color::from_rgb8(0xDE, 0xA1, 0x23),
++                m,
++            )))
++            .push_maybe(self.on_maximize.take().map(|m| dot(
++                Color::from_rgb8(0x27, 0xC9, 0x3F),
++                Color::from_rgb8(0x1D, 0xB9, 0x35),
++                Color::from_rgb8(0x1A, 0xAB, 0x29),
++                m,
++            )))
++            .spacing(8)
++            .padding([0, 6, 0, 6])
++            .align_y(iced::Alignment::Center)
++            .into()
++    }
+ }

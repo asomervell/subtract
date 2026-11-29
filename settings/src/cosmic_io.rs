@@ -84,6 +84,49 @@ pub enum SurfaceLook {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowControlsStyle {
+    TrafficLights,
+    TrafficLightsMono,
+    CosmicRight,
+}
+
+impl WindowControlsStyle {
+    pub const ALL: &'static [Self] = &[
+        Self::TrafficLights,
+        Self::TrafficLightsMono,
+        Self::CosmicRight,
+    ];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::TrafficLights => "TrafficLights",
+            Self::TrafficLightsMono => "TrafficLightsMono",
+            Self::CosmicRight => "CosmicRight",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TrafficLights => "Traffic Lights (Left — macOS)",
+            Self::TrafficLightsMono => "Traffic Lights (Left — Mono → Color)",
+            Self::CosmicRight => "COSMIC Default (Right)",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "TrafficLightsMono" => Self::TrafficLightsMono,
+            "CosmicRight" => Self::CosmicRight,
+            _ => Self::TrafficLights,
+        }
+    }
+
+    pub fn is_left_traffic_lights(self) -> bool {
+        matches!(self, Self::TrafficLights | Self::TrafficLightsMono)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CornerStyle {
     Crisp,
     Subtract,
@@ -307,6 +350,7 @@ pub struct SubtractState {
     pub dock_autohide: AutoHideMode,
 
     // Windows & Pointer
+    pub window_controls_style: WindowControlsStyle,
     pub autotile: bool,
     pub active_hint: bool,
     pub focus_follows_cursor: bool,
@@ -766,6 +810,10 @@ impl SubtractState {
                 .map(|s| AutoHideMode::from_ron(&s))
                 .unwrap_or(AutoHideMode::Never);
 
+        let window_controls_style =
+            read_ron_key(root, "com.subtract.Settings", "v1", "window_controls_style")
+                .map(|s| WindowControlsStyle::from_ron(&s))
+                .unwrap_or(WindowControlsStyle::TrafficLights);
         let autotile = parse_bool(
             read_ron_key(root, "com.system76.CosmicComp", "v1", "autotile"),
             false,
@@ -828,6 +876,7 @@ impl SubtractState {
             dock_margin,
             dock_radius,
             dock_autohide,
+            window_controls_style,
             autotile,
             active_hint,
             focus_follows_cursor,
@@ -1128,6 +1177,31 @@ impl SubtractState {
         write_ron_key(&root, c, "v1", "autohide", self.dock_autohide.as_ron())
     }
 
+    pub fn save_window_controls_style(&self) -> io::Result<()> {
+        let root = config_root();
+        write_ron_key(
+            &root,
+            "com.subtract.Settings",
+            "v1",
+            "window_controls_style",
+            self.window_controls_style.as_ron(),
+        )?;
+        let layout = if self.window_controls_style.is_left_traffic_lights() {
+            "close,minimize,maximize:"
+        } else {
+            ":minimize,maximize,close"
+        };
+        let _ = std::process::Command::new("gsettings")
+            .args([
+                "set",
+                "org.gnome.desktop.wm.preferences",
+                "button-layout",
+                layout,
+            ])
+            .status();
+        Ok(())
+    }
+
     pub fn save_windows_and_pointer(&self) -> io::Result<()> {
         let root = config_root();
         write_ron_key(
@@ -1294,6 +1368,13 @@ mod tests {
     fn autohide_roundtrip() {
         for mode in AutoHideMode::ALL {
             assert_eq!(AutoHideMode::from_ron(mode.as_ron()), *mode);
+        }
+    }
+
+    #[test]
+    fn window_controls_style_roundtrip() {
+        for style in WindowControlsStyle::ALL {
+            assert_eq!(WindowControlsStyle::from_ron(style.as_ron()), *style);
         }
     }
 

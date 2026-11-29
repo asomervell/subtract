@@ -1,11 +1,11 @@
 use crate::cosmic_io::{
     AutoHideMode, ClockPosition, CornerStyle, DensityOption, FrostedStrength, PanelSize,
-    SubtractState, SurfaceLook,
+    SubtractState, SurfaceLook, WindowControlsStyle,
 };
 use cosmic::app::context_drawer;
-use cosmic::iced::{Alignment, Length};
+use cosmic::iced::{Alignment, Background, Color, Length};
 use cosmic::prelude::*;
-use cosmic::widget::{self, about::About, icon, nav_bar, settings};
+use cosmic::widget::{self, about::About, button, icon, nav_bar, settings};
 use std::process::Command;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -54,6 +54,10 @@ pub enum Message {
     SelectDockAutohide(usize),
 
     // Windows & Pointer
+    SelectWindowControlsStyle(usize),
+    WindowClose,
+    WindowMinimize,
+    WindowMaximize,
     SetAutotile(bool),
     SetActiveHint(bool),
     SetFocusFollowsCursor(bool),
@@ -91,6 +95,7 @@ pub struct SubtractSettings {
     autohide_labels: Vec<&'static str>,
     clock_labels: Vec<&'static str>,
     density_labels: Vec<&'static str>,
+    window_controls_labels: Vec<&'static str>,
     status_message: Option<(String, bool)>,
     busy: bool,
     confirm_revert: bool,
@@ -152,6 +157,11 @@ impl cosmic::Application for SubtractSettings {
 
         let state = SubtractState::load();
         let icon_theme_labels = state.available_icon_themes.clone();
+        let mut core = core;
+        let left_tl = state.window_controls_style.is_left_traffic_lights();
+        core.window.show_close = !left_tl;
+        core.window.show_maximize = !left_tl;
+        core.window.show_minimize = !left_tl;
 
         let mut app = Self {
             core,
@@ -165,6 +175,10 @@ impl cosmic::Application for SubtractSettings {
             autohide_labels: AutoHideMode::ALL.iter().map(|m| m.label()).collect(),
             clock_labels: ClockPosition::ALL.iter().map(|s| s.label()).collect(),
             density_labels: DensityOption::ALL.iter().map(|s| s.label()).collect(),
+            window_controls_labels: WindowControlsStyle::ALL
+                .iter()
+                .map(|s| s.label())
+                .collect(),
             status_message: None,
             busy: false,
             confirm_revert: false,
@@ -176,6 +190,42 @@ impl cosmic::Application for SubtractSettings {
 
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         Some(&self.nav)
+    }
+
+    fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
+        if !self.state.window_controls_style.is_left_traffic_lights() {
+            return Vec::new();
+        }
+        let mono_idle = self.state.window_controls_style == WindowControlsStyle::TrafficLightsMono;
+        let close = traffic_dot(
+            Color::from_rgb8(0xFF, 0x5F, 0x56),
+            Color::from_rgb8(0xFF, 0x41, 0x36),
+            Color::from_rgb8(0xE0, 0x44, 0x3E),
+            mono_idle,
+            Message::WindowClose,
+        );
+        let minimize = traffic_dot(
+            Color::from_rgb8(0xFF, 0xBD, 0x2E),
+            Color::from_rgb8(0xFF, 0xA7, 0x00),
+            Color::from_rgb8(0xDE, 0xA1, 0x23),
+            mono_idle,
+            Message::WindowMinimize,
+        );
+        let maximize = traffic_dot(
+            Color::from_rgb8(0x27, 0xC9, 0x3F),
+            Color::from_rgb8(0x1D, 0xB9, 0x35),
+            Color::from_rgb8(0x1A, 0xAB, 0x29),
+            mono_idle,
+            Message::WindowMaximize,
+        );
+        let group = widget::row::with_capacity(3)
+            .spacing(8)
+            .padding([0, 6, 0, 6])
+            .align_y(Alignment::Center)
+            .push(close)
+            .push(minimize)
+            .push(maximize);
+        vec![group.into()]
     }
 
     fn header_end(&self) -> Vec<Element<'_, Self::Message>> {
@@ -327,6 +377,27 @@ impl cosmic::Application for SubtractSettings {
             }
 
             // --- Windows & Pointer ---
+            Message::SelectWindowControlsStyle(idx) => {
+                if let Some(&style) = WindowControlsStyle::ALL.get(idx) {
+                    self.state.window_controls_style = style;
+                    let left_tl = style.is_left_traffic_lights();
+                    self.core.window.show_close = !left_tl;
+                    self.core.window.show_maximize = !left_tl;
+                    self.core.window.show_minimize = !left_tl;
+                    self.record_io(self.state.save_window_controls_style());
+                }
+            }
+            Message::WindowClose => {
+                if let Some(id) = self.core.main_window_id() {
+                    return cosmic::iced::window::close(id);
+                }
+            }
+            Message::WindowMinimize => {
+                return self.core.minimize(None);
+            }
+            Message::WindowMaximize => {
+                return self.core.toggle_maximize(None);
+            }
             Message::SetAutotile(v) => {
                 self.state.autotile = v;
                 self.record_io(self.state.save_windows_and_pointer());
@@ -950,6 +1021,17 @@ impl SubtractSettings {
         let chrome_section = settings::section()
             .title("Titlebars & Density")
             .add(
+                settings::item::builder("Window Controls Style")
+                    .description("Left macOS traffic lights (for Subtract apps + GTK/Chrome/Firefox) or stock COSMIC right controls")
+                    .control(widget::dropdown(
+                        &self.window_controls_labels,
+                        WindowControlsStyle::ALL
+                            .iter()
+                            .position(|s| *s == self.state.window_controls_style),
+                        Message::SelectWindowControlsStyle,
+                    )),
+            )
+            .add(
                 settings::item::builder("Titlebar Size")
                     .description("Compact keeps window chrome slim and uncluttered")
                     .control(widget::dropdown(
@@ -1136,4 +1218,62 @@ async fn run_helper(bin_name: &str) -> Result<String, String> {
         };
         Err(err)
     }
+}
+
+fn traffic_dot(
+    base: Color,
+    hover: Color,
+    pressed: Color,
+    mono_idle: bool,
+    msg: Message,
+) -> Element<'static, Message> {
+    let dot_style = move |bg: Color, border_alpha: f32, is_dark: bool| -> button::Style {
+        let mut s = button::Style::new();
+        s.background = Some(Background::Color(bg));
+        s.border_radius = 999.0.into();
+        s.border_width = 0.75;
+        s.border_color = if is_dark {
+            Color::from_rgba(1.0, 1.0, 1.0, border_alpha * 0.45)
+        } else {
+            Color::from_rgba(0.0, 0.0, 0.0, border_alpha)
+        };
+        s
+    };
+
+    button::custom(
+        widget::space::horizontal()
+            .width(Length::Fixed(13.0))
+            .height(Length::Fixed(13.0)),
+    )
+    .padding(0)
+    .width(Length::Fixed(13.0))
+    .height(Length::Fixed(13.0))
+    .on_press(msg)
+    .class(cosmic::theme::Button::Custom {
+        active: Box::new(move |_focused, theme| {
+            let is_dark = theme.cosmic().is_dark;
+            let fill = if mono_idle {
+                if is_dark {
+                    Color::from_rgba(0.96, 0.96, 0.94, 0.26)
+                } else {
+                    Color::from_rgba(0.09, 0.09, 0.09, 0.18)
+                }
+            } else {
+                base
+            };
+            dot_style(fill, if mono_idle { 0.14 } else { 0.22 }, is_dark)
+        }),
+        disabled: Box::new(move |theme| {
+            let is_dark = theme.cosmic().is_dark;
+            let fill = if is_dark {
+                Color::from_rgba(0.96, 0.96, 0.94, 0.16)
+            } else {
+                Color::from_rgba(0.09, 0.09, 0.09, 0.12)
+            };
+            dot_style(fill, 0.10, is_dark)
+        }),
+        hovered: Box::new(move |_focused, theme| dot_style(hover, 0.28, theme.cosmic().is_dark)),
+        pressed: Box::new(move |_focused, theme| dot_style(pressed, 0.34, theme.cosmic().is_dark)),
+    })
+    .into()
 }
