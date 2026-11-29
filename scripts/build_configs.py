@@ -385,6 +385,8 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     text = with_alpha(p["text"], "FF")
     muted = with_alpha(p["text_muted"], "FF")
     divider = with_alpha(p["divider"], "FF")
+    # Translucent specular hairline for background.divider (also drives cosmic-panel dock glass rim!)
+    bg_divider = "#FFFFFF26" if is_dark else "#1818171A"
     border = with_alpha(p["border"], "FF")
     acc = with_alpha(p["accent"], "FF")
     acc_on = with_alpha(p["accent_on"], "FF")
@@ -476,7 +478,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "font": ron_font(typo["ui_font"]),
         "mono_font": ron_font(typo["mono_font"]),
         "background": ron_container(
-            bg, comp, comp_hover, comp_pressed, acc, text, border, divider, small_w, is_dark
+            bg, comp, comp_hover, comp_pressed, acc, text, border, bg_divider, small_w, is_dark
         ),
         "primary": ron_container(
             pri, pri_comp, pri_hover, pri_pressed, acc, text, border, divider, small_w, is_dark
@@ -492,7 +494,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             acc,
             text,
             border,
-            with_alpha(divider, "C4"),
+            bg_divider,
             small_w,
             is_dark,
             disabled_alpha="5C",

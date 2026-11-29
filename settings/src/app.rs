@@ -1,6 +1,6 @@
 use crate::cosmic_io::{
     AutoHideMode, ClockPosition, CornerStyle, DensityOption, FrostedStrength, PanelSize,
-    SubtractState,
+    SubtractState, SurfaceLook,
 };
 use cosmic::app::context_drawer;
 use cosmic::iced::{Alignment, Length};
@@ -31,14 +31,17 @@ pub enum Message {
     SelectCornerStyle(usize),
 
     // Glass & Surfaces
+    SetSurfaceLook(SurfaceLook),
     SelectFrostedStrength(usize),
     SetFrostedWindows(bool),
     SetFrostedPanel(bool),
     SetFrostedApplets(bool),
     SetFrostedSystemUi(bool),
     SetFrostedMaximized(bool),
+    SetWindowGlassOpacity(f32),
     SetPanelOpacity(f32),
     SetDockOpacity(f32),
+    SetDockLightGlass(bool),
 
     // Panel & Dock
     SelectPanelSize(usize),
@@ -232,6 +235,10 @@ impl cosmic::Application for SubtractSettings {
             }
 
             // --- Glass & Surfaces ---
+            Message::SetSurfaceLook(look) => {
+                let res = self.state.apply_surface_look(look);
+                self.record_io(res);
+            }
             Message::SelectFrostedStrength(idx) => {
                 if let Some(&strength) = FrostedStrength::ALL.get(idx) {
                     self.state.frosted_strength = strength;
@@ -258,12 +265,20 @@ impl cosmic::Application for SubtractSettings {
                 self.state.frosted_maximized_apps = v;
                 self.record_io(self.state.save_frosted());
             }
+            Message::SetWindowGlassOpacity(v) => {
+                self.state.window_glass_opacity = (v * 100.0).round() / 100.0;
+                self.record_io(self.state.save_window_glass_opacity());
+            }
             Message::SetPanelOpacity(v) => {
                 self.state.panel_opacity = (v * 100.0).round() / 100.0;
                 self.record_io(self.state.save_panel_basic());
             }
             Message::SetDockOpacity(v) => {
                 self.state.dock_opacity = (v * 100.0).round() / 100.0;
+                self.record_io(self.state.save_dock());
+            }
+            Message::SetDockLightGlass(v) => {
+                self.state.dock_light_glass = v;
                 self.record_io(self.state.save_dock());
             }
 
@@ -602,8 +617,54 @@ impl SubtractSettings {
             .iter()
             .position(|s| *s == self.state.frosted_strength);
 
+        let look = self.state.surface_look();
+        let look_row = widget::row::with_capacity(2)
+            .spacing(8)
+            .push(if look == SurfaceLook::Flat {
+                widget::button::suggested("Flat (Linear / Vercel)")
+                    .on_press(Message::SetSurfaceLook(SurfaceLook::Flat))
+            } else {
+                widget::button::standard("Flat (Linear / Vercel)")
+                    .on_press(Message::SetSurfaceLook(SurfaceLook::Flat))
+            })
+            .push(if look == SurfaceLook::LiquidGlass {
+                widget::button::suggested("Liquid Glass (Tahoe)")
+                    .on_press(Message::SetSurfaceLook(SurfaceLook::LiquidGlass))
+            } else {
+                widget::button::standard("Liquid Glass (Tahoe)")
+                    .on_press(Message::SetSurfaceLook(SurfaceLook::LiquidGlass))
+            });
+
+        let win_pct = format!("{}%", (self.state.window_glass_opacity * 100.0).round() as i32);
         let panel_pct = format!("{}%", (self.state.panel_opacity * 100.0).round() as i32);
         let dock_pct = format!("{}%", (self.state.dock_opacity * 100.0).round() as i32);
+
+        let look_section = settings::section()
+            .title("Surface Aesthetic")
+            .add(
+                settings::item::builder("Surface Style")
+                    .description("Switch instantly between crisp Linear/Vercel flat surfaces and translucent Liquid Glass")
+                    .control(look_row),
+            )
+            .add(
+                settings::item::builder("Window Glass Opacity")
+                    .description("Lower values let more wallpaper blur through COSMIC windows & popovers")
+                    .control(
+                        widget::row::with_capacity(2)
+                            .spacing(12)
+                            .align_y(Alignment::Center)
+                            .push(
+                                widget::slider(
+                                    0.20..=0.95,
+                                    self.state.window_glass_opacity,
+                                    Message::SetWindowGlassOpacity,
+                                )
+                                .step(0.02_f32)
+                                .width(180),
+                            )
+                            .push(widget::text::body(win_pct).width(44)),
+                    ),
+            );
 
         let frosted_section = settings::section()
             .title("Frosted Blur")
@@ -649,17 +710,17 @@ impl SubtractSettings {
             );
 
         let opacity_section = settings::section()
-            .title("Surface Opacity")
+            .title("Panel & Dock Translucency")
             .add(
                 settings::item::builder("Top Menu Bar Opacity")
-                    .description("Subtract default: 74%")
+                    .description("0% for floating transparent Tahoe bar; 96% for flat")
                     .control(
                         widget::row::with_capacity(2)
                             .spacing(12)
                             .align_y(Alignment::Center)
                             .push(
                                 widget::slider(
-                                    0.40..=1.00,
+                                    0.00..=1.00,
                                     self.state.panel_opacity,
                                     Message::SetPanelOpacity,
                                 )
@@ -671,14 +732,14 @@ impl SubtractSettings {
             )
             .add(
                 settings::item::builder("Floating Dock Opacity")
-                    .description("Subtract default: 72%")
+                    .description("14% for sheer Liquid Glass shelf; 92% for flat")
                     .control(
                         widget::row::with_capacity(2)
                             .spacing(12)
                             .align_y(Alignment::Center)
                             .push(
                                 widget::slider(
-                                    0.40..=1.00,
+                                    0.00..=1.00,
                                     self.state.dock_opacity,
                                     Message::SetDockOpacity,
                                 )
@@ -687,15 +748,21 @@ impl SubtractSettings {
                             )
                             .push(widget::text::body(dock_pct).width(44)),
                     ),
+            )
+            .add(
+                settings::item::builder("Frosted Light Dock Tint")
+                    .description("Use airy translucent white glass behind dock icons (MacTahoe style)")
+                    .toggler(self.state.dock_light_glass, Message::SetDockLightGlass),
             );
 
         settings::view_column(vec![
             self.page_header(
                 "Glass & Surfaces",
-                "Control COSMIC Theme v2 frosted blur and bar translucency.",
+                "Toggle between Flat (Linear / Vercel) and translucent Liquid Glass.",
             ),
-            frosted_section.into(),
+            look_section.into(),
             opacity_section.into(),
+            frosted_section.into(),
         ])
         .into()
     }

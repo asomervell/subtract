@@ -20,10 +20,6 @@
     "dark": "MacTahoe-Glass-Dark",
     "light": "MacTahoe-Glass-Light"
   },
-  "cursors": {
-    "dark": "MacTahoe-dark-cursors",
-    "light": "MacTahoe-cursors"
-  },
   "frosted": {
     "strength": "High2",
     "windows": true,
@@ -31,19 +27,19 @@
     "panel": true,
     "applets": true,
     "maximized_apps": false,
-    "transparent_bg_alpha": "B3",
-    "transparent_component_alpha": "C2"
+    "transparent_bg_alpha": "85",
+    "transparent_component_alpha": "9E"
   },
   "geometry": {
     "active_hint_px": 0,
     "gaps": [0, 8],
     "corner_radii": {
       "radius_0": 0.0,
-      "radius_xs": 4.0,
-      "radius_s": 7.0,
-      "radius_m": 10.5,
-      "radius_l": 14.0,
-      "radius_xl": 20.0
+      "radius_xs": 6.0,
+      "radius_s": 12.0,
+      "radius_m": 16.0,
+      "radius_l": 22.0,
+      "radius_xl": 999.0
     },
     "spacing": {
       "space_none": 0,
@@ -84,7 +80,8 @@
   ],
   "panel": {
     "size": "XS",
-    "opacity": 0.42,
+    "opacity": 0.0,
+    "border_width": 0.0,
     "expand_to_edges": true,
     "anchor_gap": false,
     "margin": 0,
@@ -110,15 +107,15 @@
   },
   "dock": {
     "size": "L",
-    "background": "Light",
-    "opacity": 0.18,
+    "background": "ThemeDefault",
+    "opacity": 0.24,
     "expand_to_edges": false,
     "anchor_gap": true,
     "margin": 8,
     "spacing": 6,
     "padding_override": 6,
     "border_radius_override": 22,
-    "border_width": 1.0,
+    "border_width": 0.75,
     "autohide": "Never",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",

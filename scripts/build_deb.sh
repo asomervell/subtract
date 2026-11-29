@@ -42,10 +42,9 @@ cp -a "$ROOT/generated/layout/$LAYOUT_ID/." "$STAGE/usr/share/cosmic-layouts/$LA
 # 4. Defaults for newly created user accounts
 cp -a "$ROOT/generated/cosmic/." "$STAGE/etc/skel/.config/cosmic/"
 
-# 5. Prepend /usr/share/subtract to XDG_DATA_DIRS & default cursor theme
+# 5. Prepend /usr/share/subtract to XDG_DATA_DIRS so COSMIC picks up Subtract defaults first
 cat > "$STAGE/etc/environment.d/90-${PKG_NAME}.conf" <<EOF
 XDG_DATA_DIRS=/usr/share/${PKG_NAME}:/usr/local/share:/usr/share
-XCURSOR_THEME=MacTahoe-dark-cursors
 EOF
 chmod 0644 "$STAGE/etc/environment.d/90-${PKG_NAME}.conf"
 

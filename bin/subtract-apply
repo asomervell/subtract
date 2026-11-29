@@ -107,15 +107,8 @@ fi
 if command -v gsettings >/dev/null 2>&1; then
   gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
   gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME_NAME" 2>/dev/null || true
-  gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME_NAME" 2>/dev/null || true
   gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
 fi
-
-# Ensure COSMIC Wayland compositor uses MacTahoe cursor theme on login
-mkdir -p "$CONFIG_HOME/environment.d"
-cat > "$CONFIG_HOME/environment.d/90-subtract.conf" <<EOF
-XCURSOR_THEME=${CURSOR_THEME_NAME}
-EOF
 
 # Expose themes, icons & gtk-4.0 glass CSS to user Flatpak apps
 if command -v flatpak >/dev/null 2>&1; then
@@ -126,8 +119,7 @@ if command -v flatpak >/dev/null 2>&1; then
     --filesystem=xdg-data/icons:ro \
     --filesystem=~/.themes:ro \
     --filesystem=~/.icons:ro \
-    --env="GTK_THEME=${GTK_THEME_NAME}" \
-    --env="XCURSOR_THEME=${CURSOR_THEME_NAME}" 2>/dev/null || true
+    --env="GTK_THEME=${GTK_THEME_NAME}" 2>/dev/null || true
 fi
 
 # Restart dock applets so freedesktop-icons refreshes its startup LazyLock theme cache

@@ -78,20 +78,28 @@ impl FrostedStrength {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceLook {
+    Flat,
+    LiquidGlass,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CornerStyle {
     Crisp,
     Subtract,
     Soft,
+    TahoePill,
 }
 
 impl CornerStyle {
-    pub const ALL: &'static [Self] = &[Self::Crisp, Self::Subtract, Self::Soft];
+    pub const ALL: &'static [Self] = &[Self::Crisp, Self::Subtract, Self::Soft, Self::TahoePill];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Crisp => "Crisp (6px)",
+            Self::Crisp => "Flat / Vercel (6px)",
             Self::Subtract => "Subtract (10.5px)",
             Self::Soft => "Soft (16px)",
+            Self::TahoePill => "Tahoe Pills (Apple Rounded)",
         }
     }
 
@@ -106,25 +114,33 @@ impl CornerStyle {
             Self::Soft => {
                 "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (10.0, 10.0, 10.0, 10.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (20.0, 20.0, 20.0, 20.0),\n    radius_xl: (28.0, 28.0, 28.0, 28.0),\n)"
             }
+            Self::TahoePill => {
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (22.0, 22.0, 22.0, 22.0),\n    radius_xl: (999.0, 999.0, 999.0, 999.0),\n)"
+            }
         }
     }
 
     pub fn from_ron(s: &str) -> Self {
-        if let Some(m_idx) = s.find("radius_m:") {
-            let rest = &s[m_idx + "radius_m:".len()..];
-            if let Some(open) = rest.find('(') {
-                let after = &rest[open + 1..];
-                let num_str: String = after
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit() || *c == '.')
-                    .collect();
-                if let Ok(v) = num_str.parse::<f32>() {
-                    if v < 8.0 {
-                        return Self::Crisp;
-                    } else if v > 13.0 {
-                        return Self::Soft;
-                    }
-                }
+        let parse_field = |field: &str| -> Option<f32> {
+            let idx = s.find(field)?;
+            let rest = &s[idx + field.len()..];
+            let open = rest.find('(')?;
+            let num_str: String = rest[open + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            num_str.parse::<f32>().ok()
+        };
+        if let Some(xl) = parse_field("radius_xl:") {
+            if xl >= 100.0 {
+                return Self::TahoePill;
+            }
+        }
+        if let Some(v) = parse_field("radius_m:") {
+            if v < 8.0 {
+                return Self::Crisp;
+            } else if v > 13.0 {
+                return Self::Soft;
             }
         }
         Self::Subtract
@@ -275,8 +291,10 @@ pub struct SubtractState {
     pub frosted_applets: bool,
     pub frosted_system_interface: bool,
     pub frosted_maximized_apps: bool,
+    pub window_glass_opacity: f32,
     pub panel_opacity: f32,
     pub dock_opacity: f32,
+    pub dock_light_glass: bool,
 
     // Panel & Dock
     pub panel_size: PanelSize,
@@ -671,16 +689,24 @@ impl SubtractState {
             false,
         );
 
+        let window_glass_opacity = read_ron_key(root, theme_comp, "v2", "transparent_background")
+            .and_then(|s| parse_container_base_alpha(&s))
+            .unwrap_or(0.52)
+            .clamp(0.20, 0.95);
+
         let panel_opacity = parse_f32(
             read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "opacity"),
-            0.74,
+            0.0,
         )
-        .clamp(0.40, 1.0);
+        .clamp(0.0, 1.0);
         let dock_opacity = parse_f32(
             read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "opacity"),
-            0.72,
+            0.14,
         )
-        .clamp(0.40, 1.0);
+        .clamp(0.0, 1.0);
+        let dock_light_glass = read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "background")
+            .map(|s| s.trim() == "Light")
+            .unwrap_or(true);
 
         let panel_size = read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "size")
             .map(|s| PanelSize::from_ron(&s))
@@ -790,8 +816,10 @@ impl SubtractState {
             frosted_applets,
             frosted_system_interface,
             frosted_maximized_apps,
+            window_glass_opacity,
             panel_opacity,
             dock_opacity,
+            dock_light_glass,
             panel_size,
             clock_position,
             panel_autohide,
@@ -880,11 +908,98 @@ impl SubtractState {
         Ok(())
     }
 
+    pub fn surface_look(&self) -> SurfaceLook {
+        if self.frosted_windows || self.frosted_panel || self.frosted_applets {
+            SurfaceLook::LiquidGlass
+        } else {
+            SurfaceLook::Flat
+        }
+    }
+
+    pub fn apply_surface_look(&mut self, look: SurfaceLook) -> io::Result<()> {
+        match look {
+            SurfaceLook::Flat => {
+                self.frosted_windows = false;
+                self.frosted_panel = false;
+                self.frosted_applets = false;
+                self.frosted_system_interface = false;
+                self.frosted_maximized_apps = false;
+                self.panel_opacity = 0.96;
+                self.dock_opacity = 0.92;
+                self.dock_light_glass = false;
+            }
+            SurfaceLook::LiquidGlass => {
+                self.frosted_strength = FrostedStrength::High2;
+                self.frosted_windows = true;
+                self.frosted_panel = true;
+                self.frosted_applets = true;
+                self.frosted_system_interface = true;
+                self.window_glass_opacity = 0.52;
+                self.panel_opacity = 0.0;
+                self.dock_opacity = 0.24;
+                self.dock_light_glass = false;
+            }
+        }
+        self.save_frosted()?;
+        self.save_window_glass_opacity()?;
+        self.save_panel_basic()?;
+        self.save_dock()
+    }
+
+    pub fn save_window_glass_opacity(&self) -> io::Result<()> {
+        let root = config_root();
+        let bg_alpha = (self.window_glass_opacity.clamp(0.20, 0.95) * 255.0).round() as u8;
+        let comp_alpha =
+            ((self.window_glass_opacity + 0.10).clamp(0.25, 0.98) * 255.0).round() as u8;
+        for theme in ["com.system76.CosmicTheme.Light", "com.system76.CosmicTheme.Dark"] {
+            for key in [
+                "transparent_background",
+                "transparent_primary",
+                "transparent_secondary",
+            ] {
+                if let Some(existing) = read_ron_key(&root, theme, "v2", key) {
+                    let updated = rewrite_container_alpha(&existing, bg_alpha, comp_alpha);
+                    write_ron_key(&root, theme, "v2", key, &updated)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn save_icon_theme(&self) -> io::Result<()> {
         let root = config_root();
         let val = format!("\"{}\"", self.icon_theme);
-        if self.icon_theme == "Subtract-Glass-Light" || self.icon_theme == "Subtract-Glass-Dark" {
-            // Apply chosen monochrome glass variant to the active mode without clobbering the opposite mode's paired variant
+        if self.icon_theme == "MacTahoe-Glass-Light" || self.icon_theme == "MacTahoe-Glass-Dark" {
+            // Pair MacTahoe Glass Light & Dark automatically across Light/Dark themes
+            write_ron_key(
+                &root,
+                "com.system76.CosmicTheme.Light",
+                "v2",
+                "icon_theme",
+                "\"MacTahoe-Glass-Light\"",
+            )?;
+            write_ron_key(
+                &root,
+                "com.system76.CosmicTheme.Light.Builder",
+                "v2",
+                "icon_theme",
+                "\"MacTahoe-Glass-Light\"",
+            )?;
+            write_ron_key(
+                &root,
+                "com.system76.CosmicTheme.Dark",
+                "v2",
+                "icon_theme",
+                "\"MacTahoe-Glass-Dark\"",
+            )?;
+            write_ron_key(
+                &root,
+                "com.system76.CosmicTheme.Dark.Builder",
+                "v2",
+                "icon_theme",
+                "\"MacTahoe-Glass-Dark\"",
+            )
+        } else if self.icon_theme == "Subtract-Glass-Light" || self.icon_theme == "Subtract-Glass-Dark" {
             let (t, b) = if self.is_dark {
                 (
                     "com.system76.CosmicTheme.Dark",
@@ -965,7 +1080,29 @@ impl SubtractState {
         let root = config_root();
         let c = "com.system76.CosmicPanel.Dock";
         write_ron_key(&root, c, "v1", "size", self.dock_size.as_ron())?;
+        write_ron_key(
+            &root,
+            c,
+            "v1",
+            "background",
+            if self.dock_light_glass {
+                "Light"
+            } else {
+                "ThemeDefault"
+            },
+        )?;
         write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.dock_opacity))?;
+        write_ron_key(
+            &root,
+            c,
+            "v1",
+            "border_width",
+            if self.frosted_panel && !self.dock_light_glass {
+                "0.75"
+            } else {
+                "0.0"
+            },
+        )?;
         write_ron_key(
             &root,
             c,
@@ -1061,9 +1198,71 @@ impl SubtractState {
     }
 }
 
+fn parse_container_base_alpha(ron: &str) -> Option<f32> {
+    let idx = ron.find("base: \"#")?;
+    let hex = &ron[idx + "base: \"#".len()..];
+    if hex.len() >= 8 {
+        let alpha_str = &hex[6..8];
+        if let Ok(byte) = u8::from_str_radix(alpha_str, 16) {
+            return Some(byte as f32 / 255.0);
+        }
+    }
+    None
+}
+
+fn rewrite_container_alpha(ron: &str, bg_alpha: u8, comp_alpha: u8) -> String {
+    let bg_hex = format!("{bg_alpha:02X}");
+    let comp_hex = format!("{comp_alpha:02X}");
+    let mut out = String::with_capacity(ron.len());
+    let mut in_component = false;
+    let mut replaced_outer_base = false;
+    let mut replaced_comp_base = false;
+
+    for line in ron.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("component:") {
+            in_component = true;
+        }
+        if trimmed.starts_with("base: \"#") {
+            let target_hex = if !in_component && !replaced_outer_base {
+                replaced_outer_base = true;
+                Some(&bg_hex)
+            } else if in_component && !replaced_comp_base {
+                replaced_comp_base = true;
+                Some(&comp_hex)
+            } else {
+                None
+            };
+            if let Some(hex) = target_hex {
+                if let Some(pos) = line.find("base: \"#") {
+                    let start = pos + "base: \"#".len();
+                    if line.len() >= start + 8 {
+                        out.push_str(&line[..start + 6]);
+                        out.push_str(hex);
+                        out.push_str(&line[start + 8..]);
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_alpha_roundtrip() {
+        let sample = "(\n    base: \"#141413B3\",\n    component: (\n        base: \"#292826C2\",\n    ),\n)\n";
+        let updated = rewrite_container_alpha(sample, 0x85, 0x9E);
+        assert!(updated.contains("base: \"#14141385\""));
+        assert!(updated.contains("base: \"#2928269E\""));
+        let parsed = parse_container_base_alpha(&updated).unwrap();
+        assert!((parsed - (0x85 as f32 / 255.0)).abs() < 0.01);
+    }
 
     #[test]
     fn touchpad_roundtrip() {
