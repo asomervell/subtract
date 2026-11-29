@@ -224,7 +224,7 @@ impl cosmic::Application for SubtractSettings {
         );
         let group = widget::row::with_capacity(3)
             .spacing(8)
-            .padding([0, 6, 0, 10])
+            .padding([0, 6, 0, 12])
             .align_y(Alignment::Center)
             .push(close)
             .push(minimize)
@@ -517,7 +517,6 @@ impl cosmic::Application for SubtractSettings {
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
-        let spacing = cosmic::theme::spacing();
         let page = self.active_page;
 
         let page_content: Element<'_, Message> = match page {
@@ -595,11 +594,13 @@ impl cosmic::Application for SubtractSettings {
             nav_col = nav_col.push(nav_btn);
         }
 
-        // Top padding aligns the sidebar items cleanly with the top of the settings panels
+        // Consistent 20px grid:
+        //   window edge -> 8px libcosmic border_padding + 12px = 20px -> nav pill
+        //   nav pill -> 20px -> 1px divider -> 20px -> settings content
         let sidebar = widget::container(nav_col)
-            .width(Length::Fixed(218.0))
+            .width(Length::Fixed(220.0))
             .height(Length::Fill)
-            .padding([spacing.space_m, 12, spacing.space_m, 14]);
+            .padding([20, 20, 20, 12]);
 
         let divider = widget::container(widget::space::vertical().width(Length::Fixed(1.0)))
             .width(Length::Fixed(1.0))
@@ -616,7 +617,7 @@ impl cosmic::Application for SubtractSettings {
                 }
             }));
 
-        let mut col = widget::column::with_capacity(2).spacing(spacing.space_m);
+        let mut col = widget::column::with_capacity(2).spacing(20);
         if let Some((msg, is_err)) = &self.status_message {
             let banner_text = if *is_err {
                 widget::text::body(format!("Error: {msg}"))
@@ -625,25 +626,22 @@ impl cosmic::Application for SubtractSettings {
             };
             col = col.push(
                 widget::container(banner_text)
-                    .padding([spacing.space_xs, spacing.space_s])
+                    .padding([12, 16])
                     .width(Length::Fill)
                     .class(cosmic::theme::Container::Card),
             );
         }
         col = col.push(page_content);
 
-        let centered = widget::container(col)
-            .max_width(720.0)
+        // Left-aligned inside scrollable pane so divider -> content is ALWAYS exactly 20px
+        let content_inner = widget::container(col)
+            .max_width(760.0)
             .width(Length::Fill)
-            .padding([spacing.space_m, spacing.space_l]);
+            .padding([20, 16, 24, 20]);
 
-        let content_pane = widget::scrollable(
-            widget::container(centered)
-                .width(Length::Fill)
-                .center_x(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill);
+        let content_pane = widget::scrollable(content_inner)
+            .width(Length::Fill)
+            .height(Length::Fill);
 
         widget::row::with_capacity(3)
             .width(Length::Fill)
@@ -1338,11 +1336,11 @@ async fn run_helper(bin_name: &str) -> Result<String, String> {
 }
 
 fn subtract_section<'a>() -> settings::Section<'a, Message> {
-    // Symmetric generous vertical & horizontal padding inside every settings group card
+    // Exact symmetric 20px padding on all four sides of every settings group card
     settings::section::with_column(
         widget::list_column()
-            .list_item_padding([18, 22])
-            .divider_padding(22),
+            .list_item_padding([20, 20])
+            .divider_padding(20),
     )
 }
 
