@@ -23,6 +23,15 @@ else
   exit 1
 fi
 
+# Prevent debconf / cosmic-greeter / needrestart TUI dialogs from hanging when piped via curl | bash
+apt_install() {
+  $SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    apt-get install -y \
+    -o Dpkg::Options::="--force-confdef" \
+    -o Dpkg::Options::="--force-confold" \
+    "$@"
+}
+
 ARCH="$(dpkg --print-architecture)"
 OS_ID=""
 OS_CODENAME=""
@@ -51,7 +60,7 @@ command -v tar >/dev/null 2>&1 || MISSING_BASE+=(tar)
 if [[ "${#MISSING_BASE[@]}" -gt 0 ]]; then
   echo "==> Installing prerequisites: ${MISSING_BASE[*]}..."
   $SUDO apt-get update -qq
-  $SUDO apt-get install -y -qq "${MISSING_BASE[@]}" ca-certificates
+  apt_install -qq "${MISSING_BASE[@]}" ca-certificates
 fi
 
 # ---------------------------------------------------------------------------
@@ -98,17 +107,17 @@ EOF
 
     echo "==> Installing COSMIC desktop (cosmic-session)..."
     $SUDO apt-get update -qq
-    $SUDO apt-get install -y cosmic-session
+    apt_install cosmic-session
     INSTALLED_COSMIC_FRESH=1
   elif [[ "$OS_ID" == "debian" ]]; then
     $SUDO apt-get update -qq
     if apt-cache show cosmic-session >/dev/null 2>&1; then
       echo "==> Installing COSMIC desktop (cosmic-session) from Debian repositories..."
-      $SUDO apt-get install -y cosmic-session
+      apt_install cosmic-session
       INSTALLED_COSMIC_FRESH=1
     elif apt-cache show cosmic-epoch-monorepo >/dev/null 2>&1; then
       echo "==> Installing COSMIC desktop (cosmic-epoch-monorepo)..."
-      $SUDO apt-get install -y cosmic-epoch-monorepo
+      apt_install cosmic-epoch-monorepo
       INSTALLED_COSMIC_FRESH=1
     else
       echo "Warning: cosmic-session is not available in stock Debian (${OS_CODENAME:-unknown}) apt repos." >&2
@@ -182,7 +191,7 @@ else
   if ! command -v fakeroot >/dev/null 2>&1; then
     echo "==> Installing fakeroot to build the .deb package..."
     $SUDO apt-get update -qq
-    $SUDO apt-get install -y -qq fakeroot
+    apt_install -qq fakeroot
   fi
   curl -fsSL "$TARBALL_URL" | tar -xz -C "$TMP_DIR"
   SRC_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
@@ -204,11 +213,11 @@ fi
 
 echo "==> Installing packages via apt..."
 $SUDO apt-get update -qq
-$SUDO apt-get install -y "${DEBS_TO_INSTALL[@]}"
+apt_install "${DEBS_TO_INSTALL[@]}"
 
 if ! command -v ghostty >/dev/null 2>&1 && apt-cache show ghostty >/dev/null 2>&1; then
   echo "==> Installing Ghostty terminal..."
-  $SUDO apt-get install -y ghostty || true
+  apt_install ghostty || true
 fi
 
 if command -v subtract-icons-install >/dev/null 2>&1; then
