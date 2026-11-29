@@ -38,7 +38,7 @@ Container Toolkit on the host, configure the Docker runtime, then use:
 
 ```sh
 docker run -d --name subtract-a --shm-size=1g --memory=2500m --pids-limit=512 \
-  --gpus all --device=/dev/dri/renderD128 \
+  --gpus all --runtime nvidia --device=/dev/dri/renderD128 \
   -e SUBTRACT_RENDERER=gpu -p 127.0.0.1:15901:5901 subtract-gpu-sandbox
 ```
 
@@ -81,3 +81,12 @@ device. Verify renderer names, capture/encode behavior, native input, text
 quality, client display fps/latency, resizing, and per-session memory at 1/2/4/8
 sessions. Measure active and idle cases. GPU-context sharing alone is insufficient
 to claim that eight desktops meet a particular frame-rate target.
+
+`run-gpu-suite.py --image IMAGE --dry-run` prints the intended container command.
+On a prepared GPU host, run it with Docker access to probe 1/2/4/8 sessions. It
+records the actual renderer, physical dimensions, application draw callbacks,
+CPU memory and GPU memory. It skips counts that exceed the measured memory
+budget, removes its own containers afterwards, and has a 15-minute suite deadline.
+Its correctness flag requires hardware drawing at the requested physical size;
+it does not mean a client frame-rate or latency target was reached. This complete
+GPU-desktop suite still awaits a host exposing a DRM render node.
