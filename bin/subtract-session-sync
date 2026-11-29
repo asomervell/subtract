@@ -6,7 +6,7 @@ set -euo pipefail
 # Runs automatically at COSMIC login (via XDG autostart) to ensure settings that
 # COSMIC/Parallels reset at startup stick reliably across reboots:
 #   1. Locks Parallels Virtual-* displays back to 1:1 2x Retina HiDPI (subtract-hidpi --auto)
-#      both immediately and once more after Parallels Tools (prlcc) settles.
+#      at login and automatically whenever Parallels emits a DRM hotplug/resize event.
 #   2. Keeps GTK / Chrome / Ghostty / Electron macOS left-side traffic lights
 #      (org.gnome.desktop.wm.preferences button-layout = 'close,minimize,maximize:')
 #      in sync with Subtract Settings' window_controls_style, preventing
@@ -18,16 +18,21 @@ PID_FILE="$RUNTIME_DIR/subtract-session-sync.pid"
 STYLE_FILE="$CONFIG_HOME/cosmic/com.subtract.Settings/v1/window_controls_style"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Single-instance guard: replace any earlier instance cleanly
+# Single-instance guard: replace any earlier instance cleanly (including child monitors)
 if [[ -f "$PID_FILE" ]]; then
   OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
   if [[ -n "$OLD_PID" && "$OLD_PID" != "$$" ]] && kill -0 "$OLD_PID" 2>/dev/null; then
+    pkill -P "$OLD_PID" 2>/dev/null || true
     kill "$OLD_PID" 2>/dev/null || true
     sleep 0.2
   fi
 fi
 echo "$$" > "$PID_FILE"
-trap 'rm -f "$PID_FILE"' EXIT
+cleanup() {
+  pkill -P "$$" 2>/dev/null || true
+  rm -f "$PID_FILE"
+}
+trap cleanup EXIT
 
 run_hidpi() {
   if [[ -x "$HOME/.local/bin/subtract-hidpi" ]]; then
@@ -77,7 +82,19 @@ sync_button_layout
   sync_button_layout
 ) &
 
-# 3. Event-driven 0%-CPU monitor so cosmic-settings-daemon can never silently
+# 3. Auto-snap Retina HiDPI whenever Parallels resizes the VM window / toggles fullscreen
+if command -v udevadm >/dev/null 2>&1; then
+  (
+    udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while IFS= read -r line; do
+      if [[ "$line" == *"change"* ]]; then
+        sleep 0.4
+        run_hidpi
+      fi
+    done
+  ) &
+fi
+
+# 4. Event-driven 0%-CPU monitor so cosmic-settings-daemon can never silently
 #    flip GTK/Chrome/Ghostty traffic lights back to the right side mid-session.
 if command -v gsettings >/dev/null 2>&1; then
   while IFS= read -r _line; do
