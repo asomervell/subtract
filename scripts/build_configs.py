@@ -385,8 +385,9 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     text = with_alpha(p["text"], "FF")
     muted = with_alpha(p["text_muted"], "FF")
     divider = with_alpha(p["divider"], "FF")
-    # Translucent specular hairline for background.divider (also drives cosmic-panel dock glass rim!)
-    bg_divider = "#FFFFFF26" if is_dark else "#1818171A"
+    # Keep background.divider transparent so libcosmic does not draw a jagged 1px
+    # outer border around floating windows (app/mod.rs paints Container::custom with bg_divider()).
+    bg_divider = "#00000000"
     border = with_alpha(p["border"], "FF")
     acc = with_alpha(p["accent"], "FF")
     acc_on = with_alpha(p["accent_on"], "FF")

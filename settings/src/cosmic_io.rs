@@ -1141,17 +1141,7 @@ impl SubtractState {
             },
         )?;
         write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.dock_opacity))?;
-        write_ron_key(
-            &root,
-            c,
-            "v1",
-            "border_width",
-            if self.frosted_panel && !self.dock_light_glass {
-                "0.75"
-            } else {
-                "0.0"
-            },
-        )?;
+        write_ron_key(&root, c, "v1", "border_width", "0.0")?;
         write_ron_key(
             &root,
             c,

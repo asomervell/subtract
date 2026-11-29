@@ -115,7 +115,7 @@
     "spacing": 6,
     "padding_override": 6,
     "border_radius_override": 22,
-    "border_width": 0.75,
+    "border_width": 0.0,
     "autohide": "Never",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",
