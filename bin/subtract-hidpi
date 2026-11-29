@@ -155,12 +155,25 @@ while IFS= read -r m; do
   add_candidate "$m"
 done <<<"$ALL_MODES"
 
-# If already at the top candidate at 200%, nothing to do
+scale_for_dims() {
+  local w="$1"
+  # True 3K/4K Retina modes (e.g. 3456x2168, 3024x1964, 2880x1800, 3840x2160) -> integer 200%
+  # Smaller 2560x1600 Parallels cold-boot fallback -> 150% (~1707x1067 logical, matching 16" MBP)
+  if (( w >= 2880 )); then
+    printf '2 200%%\n'
+  else
+    printf '1.5 150%%\n'
+  fi
+}
+
+# If already at the top candidate at its ideal scale, nothing to do
 if (( ${#CANDIDATES[@]} > 0 )); then
   TOP_CANDIDATE="${CANDIDATES[0]}"
-  if [[ "$CUR_MODE" == "$TOP_CANDIDATE" && "$CUR_SCALE" == "200%" ]]; then
+  read -r TOP_W TOP_H <<<"$(parse_dims "$TOP_CANDIDATE")"
+  read -r TOP_SCALE TOP_PCT <<<"$(scale_for_dims "$TOP_W")"
+  if [[ "$CUR_MODE" == "$TOP_CANDIDATE" && "$CUR_SCALE" == "$TOP_PCT" ]]; then
     save_preferred_mode "$CUR_MODE"
-    log "subtract-hidpi: $OUTPUT is already at pixel-perfect 2x Retina ($CUR_MODE @ 200%)."
+    log "subtract-hidpi: $OUTPUT is already at HiDPI ($CUR_MODE @ $TOP_PCT)."
     exit 0
   fi
 fi
@@ -171,14 +184,15 @@ for mode in "${CANDIDATES[@]}"; do
   if ! in_drm "$mode"; then
     continue
   fi
-  if [[ "$CUR_MODE" == "$mode" && "$CUR_SCALE" == "200%" ]]; then
+  read -r TW TH <<<"$(parse_dims "$mode")"
+  read -r TSCALE TPCT <<<"$(scale_for_dims "$TW")"
+  if [[ "$CUR_MODE" == "$mode" && "$CUR_SCALE" == "$TPCT" ]]; then
     save_preferred_mode "$mode"
-    log "subtract-hidpi: $OUTPUT is already at pixel-perfect 2x Retina ($mode @ 200%)."
+    log "subtract-hidpi: $OUTPUT is already at HiDPI ($mode @ $TPCT)."
     exit 0
   fi
-  read -r TW TH <<<"$(parse_dims "$mode")"
-  if cosmic-randr mode "$OUTPUT" "$TW" "$TH" --scale 2 >/dev/null 2>&1; then
-    echo "subtract-hidpi: set $OUTPUT to ${mode} @ 200% (1:1 Retina)."
+  if cosmic-randr mode "$OUTPUT" "$TW" "$TH" --scale "$TSCALE" >/dev/null 2>&1; then
+    echo "subtract-hidpi: set $OUTPUT to ${mode} @ ${TPCT}."
     save_preferred_mode "$mode"
     exit 0
   fi
