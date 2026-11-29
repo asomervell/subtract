@@ -17,7 +17,7 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def unit_text(user, home, uid):
+def unit_text(user, home, uid, geometry='1920x1080'):
     def quote(value):
         return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
     config = home / '.config/subtract/remote'
@@ -34,7 +34,7 @@ PAMName=login
 Environment={quote('HOME=' + str(home))}
 Environment=XDG_RUNTIME_DIR=/run/user/{uid}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
-ExecStart=/usr/bin/tigervncserver -fg :1 -localhost yes -geometry 1920x1080 -depth 24 -SecurityTypes VncAuth -PasswordFile {quote(config / 'passwd')} -xstartup {quote(config / 'session.sh')}
+ExecStart=/usr/bin/tigervncserver -fg :1 -localhost yes -geometry {geometry} -depth 24 -SecurityTypes VncAuth -PasswordFile {quote(config / 'passwd')} -xstartup {quote(config / 'session.sh')}
 ExecStop={quote(config / 'stop-session.sh')}
 Restart=on-failure
 RestartSec=5
@@ -67,7 +67,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['setup', 'status', 'remove'])
     parser.add_argument('--dry-run', action='store_true', help='print the unit without changing the system')
+    parser.add_argument('--scale', type=int, choices=[1, 2], default=1, help='COSMIC integer display scale; use 2 with a Retina-capable viewer')
+    parser.add_argument('--geometry', help='physical framebuffer pixels, for example 3024x1850 for a 1512x925 logical desktop at 2x')
     args = parser.parse_args()
+    geometry = args.geometry or f'{1920 * args.scale}x{1080 * args.scale}'
+    match = re.fullmatch(r'([0-9]{3,4})x([0-9]{3,4})', geometry)
+    if not match or not (320 <= int(match[1]) <= 8192 and 240 <= int(match[2]) <= 8192):
+        parser.error('Geometry must be WIDTHxHEIGHT with each dimension between 320x240 and 8192x8192')
     uid = os.getuid()
     user = pwd.getpwuid(uid).pw_name
     home = Path.home()
@@ -77,7 +83,7 @@ def main():
     unit = Path('/etc/systemd/system') / service
     config = home / '.config/subtract/remote'
     if args.dry_run:
-        print(unit_text(user, home, uid))
+        print(unit_text(user, home, uid, geometry))
         return 0
     if uid == 0:
         parser.error('Run as the intended desktop user, with sudo access, rather than as root')
@@ -113,9 +119,10 @@ def main():
     run('sudo', 'apt-get', 'update', '-qq')
     run('sudo', 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y',
         '--no-install-recommends', 'tigervnc-standalone-server', 'tigervnc-tools',
-        'dbus-x11', 'xdotool', 'libgl1-mesa-dri', 'mesa-vulkan-drivers')
+        'dbus-x11', 'xdotool', 'cosmic-randr', 'libgl1-mesa-dri', 'mesa-vulkan-drivers')
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
     config.chmod(0o700)
+    (config / 'scale').write_text(str(args.scale) + '\n')
     for source in support.iterdir():
         if source.suffix in ('.sh', '.py'):
             destination = config / source.name
@@ -140,7 +147,7 @@ def main():
         shutil.copy2(dock, dock.with_suffix('.before-subtract-remote'))
     dock.write_text('Never\n')
     run('sudo', 'loginctl', 'enable-linger', user)
-    run('sudo', 'tee', str(unit), input=unit_text(user, home, uid), text=True, stdout=subprocess.DEVNULL)
+    run('sudo', 'tee', str(unit), input=unit_text(user, home, uid, geometry), text=True, stdout=subprocess.DEVNULL)
     run('sudo', 'systemctl', 'daemon-reload')
     run('sudo', 'systemctl', 'enable', '--now', service)
     if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode != 0:
@@ -159,6 +166,10 @@ def main():
     print(f'Tunnel from your computer: ssh -N -L 5901:127.0.0.1:5901 {user}@SERVER')
     print('Then open vnc://127.0.0.1:5901. Password: ' + str(config / 'credentials.txt'))
     print('Search: press and release Super, or Ctrl+Alt+Space. A held modifier alone does not activate it.')
+    print(f'Render profile: {geometry} physical pixels, {args.scale}x COSMIC scale.')
+    if active:
+        print('The service was already running; its initial geometry takes effect on the next restart.')
+    print('For crisp text, use a Retina-capable viewer with lossless encoding and avoid fractional fit-to-window scaling.')
     return 0
 
 

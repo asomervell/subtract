@@ -9,11 +9,15 @@ REPO="asomervell/subtract"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 TARBALL_URL="https://github.com/${REPO}/archive/refs/heads/main.tar.gz"
 REMOTE=0
+REMOTE_SCALE=1
+REMOTE_GEOMETRY=""
 for option in "$@"; do
   case "$option" in
     --remote) REMOTE=1 ;;
+    --scale=1|--scale=2) REMOTE_SCALE="${option#*=}" ;;
+    --geometry=*) REMOTE_GEOMETRY="${option#*=}" ;;
     -h|--help)
-      echo "Usage: bash install.sh [--remote]"
+      echo "Usage: bash install.sh [--remote] [--scale=1|2] [--geometry=WIDTHxHEIGHT]"
       echo "--remote adds a localhost-only VNC desktop for this dedicated user (SSH tunnel required)."
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
@@ -253,7 +257,9 @@ if [[ "$REMOTE" -eq 1 ]]; then
     echo "This release does not include subtract-remote; install a release that contains remote support." >&2
     exit 1
   }
-  subtract-remote setup
+  REMOTE_OPTIONS=(--scale "$REMOTE_SCALE")
+  [[ -n "$REMOTE_GEOMETRY" ]] && REMOTE_OPTIONS+=(--geometry "$REMOTE_GEOMETRY")
+  subtract-remote setup "${REMOTE_OPTIONS[@]}"
 fi
 
 if command -v subtract-doctor >/dev/null 2>&1; then

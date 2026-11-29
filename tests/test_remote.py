@@ -19,6 +19,10 @@ class RemoteTest(unittest.TestCase):
         self.assertIn('XDG_RUNTIME_DIR=/run/user/1001', unit)
         self.assertIn('"/home/test user%%home/.config/subtract/remote/passwd"', unit)
 
+    def test_hidpi_physical_geometry_is_used(self):
+        unit = remote.unit_text('testuser', Path('/home/testuser'), 1001, '3024x1850')
+        self.assertIn('-geometry 3024x1850', unit)
+
     def test_shortcut_preserves_existing_and_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)

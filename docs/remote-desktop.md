@@ -39,6 +39,31 @@ disconnect remote access. Re-running setup preserves the VNC password and existi
 custom shortcuts. Changes to the startup scripts take effect on the next service
 restart. Do not restart while you have unsaved work.
 
+## HiDPI and sharp text
+
+The remote output must contain enough **physical pixels**, not a 1× desktop
+stretched by the viewer. For a 1512×925 logical workspace on a 2× Retina display:
+
+```sh
+bash install.sh --remote --scale=2 --geometry=3024x1850
+# Or configure an already installed Subtract system:
+subtract-remote setup --scale 2 --geometry 3024x1850
+```
+
+The remote helper applies 200% COSMIC scaling and reapplies it after framebuffer
+resizes. Match the physical framebuffer to the viewer's backing pixels. Resampling
+to an arbitrary fractional window size can still soften text; the installer cannot
+force a remote client's rendering or compression settings.
+
+For **Screens 5**, edit the connection, select **Controls**, and set **Compression**
+to **Never**. Its High Performance/Retina display controls apply to compatible Mac
+servers, not this Linux VNC server. For TigerVNC, disable JPEG and automatic quality
+reduction (`NoJPEG=1 FullColor=1 AutoSelect=0`), and use a Retina-capable build.
+Neither turning up JPEG quality nor enlarging fonts can recover missing pixels.
+
+Sources: [Screens image quality settings](https://help.edovia.com/en/screens-5/features/images-quality)
+and [Screens High Performance requirements](https://help.edovia.com/en/screens-5/features/high-performance-screen-sharing).
+
 ## Search and modifier keys
 
 COSMIC's default search shortcut requires a **press and release** of Super.
@@ -77,6 +102,9 @@ machine on which the theme was developed:
 1. Run the normal installer and the optional remote profile separately.
 2. Run `subtract-doctor`; authenticate from a real VNC client.
 3. Resize the viewer twice and verify that both the top panel and bottom dock fit.
+   For the HiDPI profile, also verify that `cosmic-randr list` reports 200% and the
+   physical framebuffer is twice the intended logical dimensions. Inspect text
+   through the actual client with compression disabled, not just a server screenshot.
 4. Test Super press/release and Ctrl+Alt+Space; search for and launch an application.
 5. Launch every default dock pin. Verify a clean image with no Chrome produces no
    orphan Chrome pin. Check that hidden user desktop overrides take precedence.

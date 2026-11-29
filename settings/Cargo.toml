@@ -1,6 +1,6 @@
 [package]
 name = "subtract-settings"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 license = "Apache-2.0"
 description = "Native COSMIC settings companion for the Subtract desktop experience"
