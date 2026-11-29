@@ -11,7 +11,7 @@ index d51ec87..fdae00f 100644
  	uint32_t ext_clipboard_caps;
  	uint32_t ext_clipboard_max_unsolicited_text_size;
 diff --git a/src/server.c b/src/server.c
-index 2880f44..0e39dfb 100644
+index 2880f44..e6a8cfa 100644
 --- a/src/server.c
 +++ b/src/server.c
 @@ -219,6 +219,7 @@ static void client_close(struct nvnc_client* client)
@@ -44,7 +44,7 @@ index 2880f44..0e39dfb 100644
 + * Status 4 (request forwarded) makes clients disable subsequent resizes. */
 +static void finish_pending_resize(struct nvnc_client* client)
 +{
-+	if (!client->pending_resize_layout)
++	if (!client->pending_resize_layout || client->is_updating)
 +		return;
 +
 +	uint16_t width, height;
