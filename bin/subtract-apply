@@ -45,6 +45,23 @@ fi
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
+# 0. When running from source without the .deb installed yet, mirror wallpapers to user data dir
+#    so COSMIC can resolve the default light/dark background immediately.
+WP_GEN_DIR="$SCRIPT_DIR/../generated/wallpapers"
+if [[ -d "$WP_GEN_DIR" ]] && [[ ! -f "/usr/share/backgrounds/subtract/foggy-light.jpg" || ! -f "/usr/share/backgrounds/subtract/foggy-dark.jpg" ]]; then
+  USER_WP_DIR="$DATA_HOME/backgrounds/subtract"
+  mkdir -p "$USER_WP_DIR"
+  cp -a "$WP_GEN_DIR/." "$USER_WP_DIR/"
+  for bg_file in \
+    "$TARGET_DIR/com.system76.CosmicBackground/v1/all" \
+    "$TARGET_DIR/com.system76.CosmicBackground.Light/v1/all" \
+    "$TARGET_DIR/com.system76.CosmicBackground.Dark/v1/all"; do
+    if [[ -f "$bg_file" ]]; then
+      sed -i "s|/usr/share/backgrounds/subtract/|${USER_WP_DIR}/|g" "$bg_file"
+    fi
+  done
+fi
+
 # 0a. Install canonical Subtract solid thick dash symbolic icon & Workspaces top-left override
 ICON_SRC_HICOLOR=""
 if [[ -f "$SCRIPT_DIR/../generated/icons/hicolor/scalable/apps/subtract-dash-symbolic.svg" ]]; then
@@ -150,12 +167,42 @@ fi
 if [[ "$IS_DARK" == "true" ]]; then
   GTK_THEME_NAME="MacTahoe-Dark"
   ICON_THEME_NAME="MacTahoe-Glass-Dark"
-  CURSOR_THEME_NAME="MacTahoe-dark-cursors"
 else
   GTK_THEME_NAME="MacTahoe-Light"
   ICON_THEME_NAME="MacTahoe-Glass-Light"
-  CURSOR_THEME_NAME="MacTahoe-cursors"
 fi
+# Authentic macOS black-with-white-outline pointer works cleanly on both Paper & Stone
+CURSOR_THEME_NAME="MacTahoe-cursors"
+
+# Normalize MacTahoe edge/corner resize cursors to crisp centered macOS double-arrows
+for cur_dir in "$DATA_HOME/icons/MacTahoe-cursors" "$DATA_HOME/icons/MacTahoe-dark-cursors"; do
+  if [[ -d "$cur_dir/cursors" && -w "$cur_dir/cursors" ]]; then
+    (
+      cd "$cur_dir/cursors"
+      [[ -e size_hor ]] && ln -sfn size_hor left_side && ln -sfn size_hor right_side
+      [[ -e size_ver ]] && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
+      [[ -e size_fdiag ]] && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
+      [[ -e size_bdiag ]] && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
+    )
+  fi
+  if [[ -d "$cur_dir/cursors_scalable" && -w "$cur_dir/cursors_scalable" ]]; then
+    (
+      cd "$cur_dir/cursors_scalable"
+      if [[ -d size_hor ]]; then
+        rm -rf left_side right_side && ln -sfn size_hor left_side && ln -sfn size_hor right_side
+      fi
+      if [[ -d size_ver ]]; then
+        rm -rf top_side bottom_side && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
+      fi
+      if [[ -d size_fdiag ]]; then
+        rm -rf top_left_corner bottom_right_corner && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
+      fi
+      if [[ -d size_bdiag ]]; then
+        rm -rf top_right_corner bottom_left_corner && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
+      fi
+    )
+  fi
+done
 
 if [[ -n "$THEME_ROOT" && -d "$THEME_ROOT/$GTK_THEME_NAME" ]]; then
   echo "Activating $GTK_THEME_NAME (GTK3/GTK4/libadwaita glass + macOS traffic lights) ..."
@@ -176,7 +223,35 @@ fi
 if command -v gsettings >/dev/null 2>&1; then
   gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
   gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
   gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
+fi
+
+# Activate macOS cursor theme for cosmic-comp (xcursor default), Wayland, XWayland & GTK/Qt apps
+if [[ -d "/usr/share/icons/$CURSOR_THEME_NAME" || -d "$DATA_HOME/icons/$CURSOR_THEME_NAME" ]]; then
+  for default_dir in "$HOME/.icons/default" "$DATA_HOME/icons/default"; do
+    mkdir -p "$default_dir"
+    cat > "$default_dir/index.theme" <<EOF
+# Managed by subtract-apply
+[Icon Theme]
+Name=Default
+Comment=Subtract macOS Cursor Theme
+Inherits=${CURSOR_THEME_NAME}
+EOF
+  done
+
+  mkdir -p "$CONFIG_HOME/environment.d"
+  cat > "$CONFIG_HOME/environment.d/90-subtract-cursor.conf" <<EOF
+# Managed by subtract-apply
+XCURSOR_THEME=${CURSOR_THEME_NAME}
+XCURSOR_SIZE=24
+EOF
+
+  command -v systemctl >/dev/null 2>&1 && \
+    systemctl --user set-environment "XCURSOR_THEME=${CURSOR_THEME_NAME}" "XCURSOR_SIZE=24" 2>/dev/null || true
+  command -v dbus-update-activation-environment >/dev/null 2>&1 && \
+    dbus-update-activation-environment --systemd "XCURSOR_THEME=${CURSOR_THEME_NAME}" "XCURSOR_SIZE=24" 2>/dev/null || true
 fi
 
 # Expose themes, icons & gtk-4.0 glass CSS to user Flatpak apps
@@ -188,7 +263,8 @@ if command -v flatpak >/dev/null 2>&1; then
     --filesystem=xdg-data/icons:ro \
     --filesystem=~/.themes:ro \
     --filesystem=~/.icons:ro \
-    --env="GTK_THEME=${GTK_THEME_NAME}" 2>/dev/null || true
+    --env="GTK_THEME=${GTK_THEME_NAME}" \
+    --env="XCURSOR_THEME=${CURSOR_THEME_NAME}" 2>/dev/null || true
 fi
 
 # Restart dock applets so freedesktop-icons refreshes its startup LazyLock theme cache

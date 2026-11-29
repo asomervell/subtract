@@ -96,6 +96,34 @@ if [[ -d "$SOURCE_DIR/cursors/dist" ]]; then
       [[ -d "$CUR_DEST/cursors_scalable/progress" ]] && cp -f "$SOURCE_DIR/cursors/src/svg${suffix}/progress"*.svg "$CUR_DEST/cursors_scalable/progress/" 2>/dev/null || true
       [[ -d "$CUR_DEST/cursors_scalable/wait" ]] && cp -f "$SOURCE_DIR/cursors/src/svg${suffix}/wait"*.svg "$CUR_DEST/cursors_scalable/wait/" 2>/dev/null || true
     fi
+
+    # Normalize window-edge & corner resize cursors to crisp centered macOS double-arrows
+    if [[ -d "$CUR_DEST/cursors" ]]; then
+      (
+        cd "$CUR_DEST/cursors"
+        [[ -e size_hor ]] && ln -sfn size_hor left_side && ln -sfn size_hor right_side
+        [[ -e size_ver ]] && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
+        [[ -e size_fdiag ]] && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
+        [[ -e size_bdiag ]] && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
+      )
+    fi
+    if [[ -d "$CUR_DEST/cursors_scalable" ]]; then
+      (
+        cd "$CUR_DEST/cursors_scalable"
+        if [[ -d size_hor ]]; then
+          rm -rf left_side right_side && ln -sfn size_hor left_side && ln -sfn size_hor right_side
+        fi
+        if [[ -d size_ver ]]; then
+          rm -rf top_side bottom_side && ln -sfn size_ver top_side && ln -sfn size_ver bottom_side
+        fi
+        if [[ -d size_fdiag ]]; then
+          rm -rf top_left_corner bottom_right_corner && ln -sfn size_fdiag top_left_corner && ln -sfn size_fdiag bottom_right_corner
+        fi
+        if [[ -d size_bdiag ]]; then
+          rm -rf top_right_corner bottom_left_corner && ln -sfn size_bdiag top_right_corner && ln -sfn size_bdiag bottom_left_corner
+        fi
+      )
+    fi
   done
 fi
 

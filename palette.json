@@ -20,6 +20,10 @@
     "dark": "MacTahoe-Glass-Dark",
     "light": "MacTahoe-Glass-Light"
   },
+  "cursors": {
+    "dark": "MacTahoe-cursors",
+    "light": "MacTahoe-cursors"
+  },
   "frosted": {
     "strength": "High2",
     "windows": true,
@@ -146,7 +150,7 @@
     "warning": "#FF6900",
     "destructive": "#FB2C36",
     "shade": "#00000059",
-    "wallpaper": "/usr/share/backgrounds/subtract/subtract-stone.png"
+    "wallpaper": "/usr/share/backgrounds/subtract/foggy-dark.jpg"
   },
   "light": {
     "bg": "#F7F6F2",
@@ -163,6 +167,6 @@
     "warning": "#FF6900",
     "destructive": "#FB2C36",
     "shade": "#18181714",
-    "wallpaper": "/usr/share/backgrounds/subtract/subtract-paper.png"
+    "wallpaper": "/usr/share/backgrounds/subtract/foggy-light.jpg"
   }
 }

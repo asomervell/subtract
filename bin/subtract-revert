@@ -125,6 +125,18 @@ if [[ -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop" ]] && \
   rm -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop"
 fi
 
+# Remove Subtract-managed default cursor theme & XCURSOR environment overrides
+for default_theme in "$HOME/.icons/default/index.theme" "$DATA_HOME/icons/default/index.theme"; do
+  if [[ -f "$default_theme" ]] && grep -q "^# Managed by subtract-apply$" "$default_theme"; then
+    rm -f "$default_theme"
+  fi
+done
+if [[ -f "$CONFIG_HOME/environment.d/90-subtract-cursor.conf" ]] && \
+   grep -q "^# Managed by subtract-apply$" "$CONFIG_HOME/environment.d/90-subtract-cursor.conf"; then
+  rm -f "$CONFIG_HOME/environment.d/90-subtract-cursor.conf"
+  command -v systemctl >/dev/null 2>&1 && systemctl --user unset-environment XCURSOR_THEME XCURSOR_SIZE 2>/dev/null || true
+fi
+
 pkill -x cosmic-app-list 2>/dev/null || true
 pkill -f '^cosmic-panel-button' 2>/dev/null || true
 
