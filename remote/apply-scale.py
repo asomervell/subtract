@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply COSMIC integer scaling after the native Wayland host changes size."""
+"""Apply COSMIC scaling after the native Wayland host changes size."""
 import os
 from pathlib import Path
 import subprocess
@@ -7,8 +7,8 @@ import sys
 
 width, height = map(int, sys.argv[1:3])
 scale_file = Path(__file__).with_name('scale')
-scale = int(scale_file.read_text().strip()) if scale_file.exists() else 1
-if scale not in (1, 2) or not (32 <= width <= 8192 and 32 <= height <= 8192):
+scale = float(scale_file.read_text().strip()) if scale_file.exists() else 1
+if scale not in (1, 1.25, 1.5, 1.75, 2) or not (32 <= width <= 8192 and 32 <= height <= 8192):
     raise SystemExit('Invalid display geometry or scale')
 result = subprocess.run(['pgrep', '-u', str(os.getuid()), '-x', 'cosmic-panel'], capture_output=True, text=True)
 for pid in result.stdout.split():

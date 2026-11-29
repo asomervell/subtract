@@ -81,8 +81,14 @@ Change size and scale without restarting the desktop:
 
 ```sh
 subtract-remote resize --geometry 3024x1986 --scale 2
+subtract-remote resize --geometry 2304x1512 --scale 1.5
 subtract-remote resize --geometry 1920x1200 --scale 1
 ```
+
+The 150% profile gives a 1536×1008 logical desktop while rendering about 42% fewer
+physical pixels than 3024×1986. It trades native Retina sharpness for less rendering,
+capture and encoding work; it does not guarantee a particular frame rate.
+Supported scales are 100%, 125%, 150%, 175% and 200%.
 
 Sizes are physical pixels; the helper saves the selection for subsequent starts.
 The virtual host refreshes at least 60 Hz independently of the VNC update cap,

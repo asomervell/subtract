@@ -110,12 +110,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['setup', 'status', 'remove', 'resize'])
     parser.add_argument('--dry-run', action='store_true', help='print the unit without changing the system')
-    parser.add_argument('--scale', type=int, choices=[1, 2], default=1, help='COSMIC integer display scale; use 2 with a Retina-capable viewer')
+    parser.add_argument('--scale', type=float, choices=[1, 1.25, 1.5, 1.75, 2], default=1, help='COSMIC display scale; 1.5 balances pixel workload and desktop area, 2 gives full Retina scaling')
     parser.add_argument('--geometry', help='physical framebuffer pixels, for example 3024x1850 for a 1512x925 logical desktop at 2x')
     parser.add_argument('--fps', type=int, choices=[15, 24, 30, 60], default=30,
                         help='maximum VNC update rate (default: 30)')
     args = parser.parse_args()
-    geometry = args.geometry or f'{1920 * args.scale}x{1200 * args.scale}'
+    geometry = args.geometry or f'{int(1920 * args.scale)}x{int(1200 * args.scale)}'
     match = re.fullmatch(r'([0-9]{3,4})x([0-9]{3,4})', geometry)
     if not match or not (320 <= int(match[1]) <= 8192 and 240 <= int(match[2]) <= 8192):
         parser.error('Geometry must be WIDTHxHEIGHT with each dimension between 320x240 and 8192x8192')

@@ -15,11 +15,11 @@ REMOTE_FPS=30
 for option in "$@"; do
   case "$option" in
     --remote) REMOTE=1 ;;
-    --scale=1|--scale=2) REMOTE_SCALE="${option#*=}" ;;
+    --scale=1|--scale=1.25|--scale=1.5|--scale=1.75|--scale=2) REMOTE_SCALE="${option#*=}" ;;
     --geometry=*) REMOTE_GEOMETRY="${option#*=}" ;;
     --fps=15|--fps=24|--fps=30|--fps=60) REMOTE_FPS="${option#*=}" ;;
     -h|--help)
-      echo "Usage: bash install.sh [--remote] [--scale=1|2] [--geometry=WIDTHxHEIGHT] [--fps=15|24|30|60]"
+      echo "Usage: bash install.sh [--remote] [--scale=1|1.25|1.5|1.75|2] [--geometry=WIDTHxHEIGHT] [--fps=15|24|30|60]"
       echo "--remote adds a localhost-only VNC desktop for this dedicated user (SSH tunnel required)."
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
