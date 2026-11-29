@@ -17,6 +17,9 @@ for _ in range(60):
                        .read_bytes().decode().split('\0') if '=' in item)
             if not env.get('WAYLAND_DISPLAY'):
                 continue
+            # Clear a previous X11 session's activation variables as well.
+            env.setdefault('DISPLAY', '')
+            env.setdefault('XAUTHORITY', '')
             subprocess.run(['dbus-update-activation-environment', '--systemd'] +
                            [f'{key}={env[key]}' for key in keys if key in env], env=env, check=True)
             raise SystemExit(0)

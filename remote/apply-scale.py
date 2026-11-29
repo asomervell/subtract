@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply COSMIC integer scaling after the outer VNC framebuffer changes size."""
+"""Apply COSMIC integer scaling after the native Wayland host changes size."""
 import os
 from pathlib import Path
 import subprocess

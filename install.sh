@@ -11,13 +11,15 @@ TARBALL_URL="https://github.com/${REPO}/archive/refs/heads/main.tar.gz"
 REMOTE=0
 REMOTE_SCALE=1
 REMOTE_GEOMETRY=""
+REMOTE_FPS=30
 for option in "$@"; do
   case "$option" in
     --remote) REMOTE=1 ;;
     --scale=1|--scale=2) REMOTE_SCALE="${option#*=}" ;;
     --geometry=*) REMOTE_GEOMETRY="${option#*=}" ;;
+    --fps=15|--fps=24|--fps=30|--fps=60) REMOTE_FPS="${option#*=}" ;;
     -h|--help)
-      echo "Usage: bash install.sh [--remote] [--scale=1|2] [--geometry=WIDTHxHEIGHT]"
+      echo "Usage: bash install.sh [--remote] [--scale=1|2] [--geometry=WIDTHxHEIGHT] [--fps=15|24|30|60]"
       echo "--remote adds a localhost-only VNC desktop for this dedicated user (SSH tunnel required)."
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
@@ -75,6 +77,10 @@ command -v gpg >/dev/null 2>&1 || MISSING_BASE+=(gnupg)
 command -v python3 >/dev/null 2>&1 || MISSING_BASE+=(python3)
 command -v xz >/dev/null 2>&1 || MISSING_BASE+=(xz-utils)
 command -v tar >/dev/null 2>&1 || MISSING_BASE+=(tar)
+command -v gsettings >/dev/null 2>&1 || MISSING_BASE+=(libglib2.0-bin)
+for package in gsettings-desktop-schemas dconf-gsettings-backend; do
+  [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" == installed ]] || MISSING_BASE+=("$package")
+done
 [[ -d /etc/ssl/certs ]] || MISSING_BASE+=(ca-certificates)
 if [[ "${#MISSING_BASE[@]}" -gt 0 ]]; then
   echo "==> Installing prerequisites: ${MISSING_BASE[*]}..."
@@ -159,6 +165,7 @@ THEME_DEB_URL=""
 SETTINGS_DEB_URL=""
 DOCK_DEB_URL=""
 ICONS_DEB_URL=""
+WAYVNC_DEB_URL=""
 if [[ -n "$RELEASE_JSON" ]]; then
   mapfile -t RELEASE_URLS < <(
     printf '%s' "$RELEASE_JSON" | python3 -c '
@@ -168,6 +175,7 @@ theme_url = ""
 settings_url = ""
 dock_url = ""
 icons_url = ""
+wayvnc_url = ""
 try:
     data = json.load(sys.stdin)
     for asset in data.get("assets", []):
@@ -181,18 +189,22 @@ try:
             dock_url = url
         elif name.startswith("subtract-icons_") and name.endswith("_all.deb"):
             icons_url = url
+        elif name.startswith("subtract-wayvnc_") and name.endswith(f"_{arch}.deb"):
+            wayvnc_url = url
 except Exception:
     pass
 print(theme_url)
 print(settings_url)
 print(dock_url)
 print(icons_url)
+print(wayvnc_url)
 ' "$ARCH"
   )
   THEME_DEB_URL="${RELEASE_URLS[0]:-}"
   SETTINGS_DEB_URL="${RELEASE_URLS[1]:-}"
   DOCK_DEB_URL="${RELEASE_URLS[2]:-}"
   ICONS_DEB_URL="${RELEASE_URLS[3]:-}"
+  WAYVNC_DEB_URL="${RELEASE_URLS[4]:-}"
 fi
 
 DEBS_TO_INSTALL=()
@@ -221,6 +233,12 @@ if [[ -n "$THEME_DEB_URL" ]]; then
     echo "==> Downloading pre-generated icons: $(basename "$ICONS_DEB_URL")"
     curl -fsSL "$ICONS_DEB_URL" -o "$ICONS_DEB_PATH"
     DEBS_TO_INSTALL+=("$ICONS_DEB_PATH")
+  fi
+  if [[ "$REMOTE" -eq 1 && -n "$WAYVNC_DEB_URL" ]]; then
+    WAYVNC_DEB_PATH="$TMP_DIR/$(basename "$WAYVNC_DEB_URL")"
+    echo "==> Downloading native Wayland remote runtime: $(basename "$WAYVNC_DEB_URL")"
+    curl -fsSL "$WAYVNC_DEB_URL" -o "$WAYVNC_DEB_PATH"
+    DEBS_TO_INSTALL+=("$WAYVNC_DEB_PATH")
   fi
 else
   echo "==> No GitHub release .deb found yet; building Subtract theme from main branch..."
@@ -284,7 +302,7 @@ if [[ "$REMOTE" -eq 1 ]]; then
     echo "This release does not include subtract-remote; install a release that contains remote support." >&2
     exit 1
   }
-  REMOTE_OPTIONS=(--scale "$REMOTE_SCALE")
+  REMOTE_OPTIONS=(--scale "$REMOTE_SCALE" --fps "$REMOTE_FPS")
   [[ -n "$REMOTE_GEOMETRY" ]] && REMOTE_OPTIONS+=(--geometry "$REMOTE_GEOMETRY")
   subtract-remote setup "${REMOTE_OPTIONS[@]}"
 fi

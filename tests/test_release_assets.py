@@ -20,16 +20,18 @@ class ReleaseAssetsTest(unittest.TestCase):
     def test_icons_are_selected_for_both_architectures(self):
         names = ['subtract_0.4.3_all.deb', 'subtract-settings_0.4.3_amd64.deb',
                  'subtract-settings_0.4.3_arm64.deb', 'subtract-dock-applets_0.4.3_arm64.deb',
-                 'subtract-icons_0.4.3_all.deb']
+                 'subtract-icons_0.4.3_all.deb', 'subtract-wayvnc_0.10.2-1_arm64.deb']
         urls = self.select(names)
-        self.assertEqual(len(urls), 4)
+        self.assertEqual(len(urls), 5)
         self.assertTrue(urls[1].endswith('_arm64.deb'))
         self.assertTrue(urls[3].endswith('subtract-icons_0.4.3_all.deb'))
+        self.assertTrue(urls[4].endswith('_arm64.deb'))
 
     def test_missing_optional_asset_does_not_shift_other_packages(self):
         urls = self.select(['subtract_0.4.3_all.deb', 'subtract-icons_0.4.3_all.deb'])
         self.assertEqual(urls[1:3], ['', ''])
         self.assertTrue(urls[3].endswith('subtract-icons_0.4.3_all.deb'))
+        self.assertEqual(urls[4], '')
 
 
 if __name__ == '__main__':

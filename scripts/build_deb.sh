@@ -86,6 +86,7 @@ done
 mkdir -p "$STAGE/usr/share/${PKG_NAME}/remote"
 cp -a "$ROOT/remote/." "$STAGE/usr/share/${PKG_NAME}/remote/"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
+install -m 0755 "$ROOT/scripts/build_wayvnc_deb.sh" "$STAGE/usr/share/${PKG_NAME}/build_wayvnc_deb.sh"
 
 # 6b. Login autostart helper to keep Parallels 2x Retina HiDPI and macOS traffic lights persisted across reboots
 cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-session-sync.desktop" <<EOF
@@ -109,7 +110,7 @@ Priority: optional
 Architecture: all
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
-Depends: python3
+Depends: python3, libglib2.0-bin, gsettings-desktop-schemas, dconf-gsettings-backend
 Recommends: subtract-icons, ghostty, fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
 Suggests: subtract-settings
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC

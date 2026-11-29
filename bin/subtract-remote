@@ -17,7 +17,7 @@ def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def unit_text(user, home, uid, geometry='1920x1080'):
+def unit_text(user, home, uid):
     def quote(value):
         return '"' + str(value).replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
     config = home / '.config/subtract/remote'
@@ -34,13 +34,34 @@ PAMName=login
 Environment={quote('HOME=' + str(home))}
 Environment=XDG_RUNTIME_DIR=/run/user/{uid}
 Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus
-ExecStart=/usr/bin/tigervncserver -fg :1 -localhost yes -geometry {geometry} -depth 24 -SecurityTypes VncAuth -PasswordFile {quote(config / 'passwd')} -xstartup {quote(config / 'session.sh')}
+ExecStart={quote(config / 'session.sh')}
 ExecStop={quote(config / 'stop-session.sh')}
-Restart=on-failure
+Restart=always
 RestartSec=5
 
 [Install]
 WantedBy=multi-user.target
+'''
+
+
+def private_write(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        f.write(text)
+    path.chmod(0o600)
+
+
+def host_config(config, width, height, fps):
+    entry = str(config / 'desktop.sh').replace('\\', '\\\\').replace('"', '\\"')
+    return f'''# Managed by subtract-remote: transport host only, COSMIC is the desktop.
+xwayland disable
+output HEADLESS-1 mode {width}x{height}@{fps}Hz
+seat seat0 fallback true
+default_border none
+focus_follows_mouse no
+mouse_warping none
+for_window [title="^Smithay$"] fullscreen enable, focus
+exec "{entry}"
 '''
 
 
@@ -69,8 +90,10 @@ def main():
     parser.add_argument('--dry-run', action='store_true', help='print the unit without changing the system')
     parser.add_argument('--scale', type=int, choices=[1, 2], default=1, help='COSMIC integer display scale; use 2 with a Retina-capable viewer')
     parser.add_argument('--geometry', help='physical framebuffer pixels, for example 3024x1850 for a 1512x925 logical desktop at 2x')
+    parser.add_argument('--fps', type=int, choices=[15, 24, 30, 60], default=30,
+                        help='maximum VNC update rate (default: 30)')
     args = parser.parse_args()
-    geometry = args.geometry or f'{1920 * args.scale}x{1080 * args.scale}'
+    geometry = args.geometry or f'{1920 * args.scale}x{1200 * args.scale}'
     match = re.fullmatch(r'([0-9]{3,4})x([0-9]{3,4})', geometry)
     if not match or not (320 <= int(match[1]) <= 8192 and 240 <= int(match[2]) <= 8192):
         parser.error('Geometry must be WIDTHxHEIGHT with each dimension between 320x240 and 8192x8192')
@@ -83,7 +106,8 @@ def main():
     unit = Path('/etc/systemd/system') / service
     config = home / '.config/subtract/remote'
     if args.dry_run:
-        print(unit_text(user, home, uid, geometry))
+        print(unit_text(user, home, uid))
+        print(host_config(config, *geometry.split('x'), args.fps))
         return 0
     if uid == 0:
         parser.error('Run as the intended desktop user, with sudo access, rather than as root')
@@ -118,9 +142,16 @@ def main():
         parser.error('Remote support files are missing from this package')
     run('sudo', 'apt-get', 'update', '-qq')
     run('sudo', 'env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y',
-        '--no-install-recommends', 'tigervnc-standalone-server', 'tigervnc-tools',
-        'dbus-x11', 'xdotool', 'cosmic-randr', 'libgl1-mesa-dri', 'mesa-vulkan-drivers',
+        '--no-install-recommends', 'sway', 'cosmic-randr', 'libgl1-mesa-dri', 'mesa-vulkan-drivers',
         'pipewire', 'pipewire-pulse', 'wireplumber')
+    wayvnc = Path('/opt/subtract/wayvnc/bin/wayvnc')
+    if not wayvnc.is_file():
+        builder = support.parent / 'build_wayvnc_deb.sh'
+        if not builder.is_file():
+            builder = support.parent / 'scripts/build_wayvnc_deb.sh'
+        if not builder.is_file():
+            raise SystemExit('Install the subtract-wayvnc runtime package, or provide build_wayvnc_deb.sh')
+        run('bash', str(builder), '--install')
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
     config.chmod(0o700)
     (config / 'scale').write_text(str(args.scale) + '\n')
@@ -133,26 +164,28 @@ def main():
     wrapper = config / 'bin/cosmic-launcher'
     wrapper.write_text('#!/bin/sh\nexport ICED_BACKEND=tiny-skia\nexec /usr/bin/cosmic-launcher "$@"\n')
     wrapper.chmod(0o700)
-    if not (config / 'passwd').exists():
+    if not (config / 'credentials.txt').exists():
         password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8))
-        encoded = run('tigervncpasswd', '-f', input=(password + '\n').encode(), capture_output=True).stdout
-        for path, contents in [(config / 'passwd', encoded),
-                               (config / 'credentials.txt', ('VNC password: ' + password + '\n').encode())]:
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, 'wb') as f:
-                f.write(contents)
+        fd = os.open(config / 'credentials.txt', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            f.write('VNC password: ' + password + '\n')
+    password = (config / 'credentials.txt').read_text().removeprefix('VNC password: ').strip()
+    if not re.fullmatch(r'[A-Za-z0-9]{8}', password):
+        raise SystemExit('Unsupported saved VNC credential format; credentials were left unchanged')
+    private_write(config / 'wayvnc.conf',
+                  'address=127.0.0.1\nport=5901\nenable_auth=true\n'
+                  f'password={password}\nrelax_encryption=true\nallow_broken_crypto=true\n')
+    width, height = geometry.split('x')
+    private_write(config / 'host.conf', host_config(config, width, height, args.fps))
+    private_write(config / 'fps', str(args.fps) + '\n')
     add_shortcut(home)
-    dock = home / '.config/cosmic/com.system76.CosmicPanel.Dock/v1/autohide'
-    dock.parent.mkdir(parents=True, exist_ok=True)
-    if dock.exists() and not dock.with_suffix('.before-subtract-remote').exists():
-        shutil.copy2(dock, dock.with_suffix('.before-subtract-remote'))
-    dock.write_text('Never\n')
+    # Keep the desktop's dock preference; remote access must not disable auto-hide.
     run('sudo', 'loginctl', 'enable-linger', user)
     run('sudo', 'systemctl', 'start', f'user@{uid}.service')
     # A headless boot has no display-manager login to activate the desktop's media bus.
     run('env', f'XDG_RUNTIME_DIR=/run/user/{uid}', f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus',
         'systemctl', '--user', 'enable', '--now', 'pipewire.socket', 'pipewire-pulse.socket', 'wireplumber.service')
-    run('sudo', 'tee', str(unit), input=unit_text(user, home, uid, geometry), text=True, stdout=subprocess.DEVNULL)
+    run('sudo', 'tee', str(unit), input=unit_text(user, home, uid), text=True, stdout=subprocess.DEVNULL)
     run('sudo', 'systemctl', 'daemon-reload')
     run('sudo', 'systemctl', 'enable', '--now', service)
     if subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode != 0:
@@ -160,7 +193,9 @@ def main():
     for _ in range(30):
         try:
             with socket.create_connection(('127.0.0.1', 5901), timeout=1) as connection:
-                if connection.recv(12).startswith(b'RFB '):
+                if (connection.recv(12).startswith(b'RFB ')
+                        and subprocess.run(['pgrep', '-u', str(uid), '-x', 'cosmic-panel'],
+                                           stdout=subprocess.DEVNULL).returncode == 0):
                     break
         except OSError:
             pass
@@ -171,10 +206,10 @@ def main():
     print(f'Tunnel from your computer: ssh -N -L 5901:127.0.0.1:5901 {user}@SERVER')
     print('Then open vnc://127.0.0.1:5901. Password: ' + str(config / 'credentials.txt'))
     print('Search: press and release Super, or Ctrl+Alt+Space. A held modifier alone does not activate it.')
-    print(f'Render profile: {geometry} physical pixels, {args.scale}x COSMIC scale.')
+    print(f'Render profile: {geometry} physical pixels, {args.scale}x COSMIC scale, max {args.fps} fps.')
     if active:
         print('The service was already running; its initial geometry takes effect on the next restart.')
-    print('For crisp text, use a Retina-capable viewer with lossless encoding and avoid fractional fit-to-window scaling.')
+    print('Native Wayland: headless host + COSMIC + WayVNC. Xvnc and Xwayland are disabled.')
     return 0
 
 

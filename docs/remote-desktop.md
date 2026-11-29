@@ -7,12 +7,26 @@ curl -fsSL https://subtractos.com/install.sh -o install.sh
 bash install.sh --remote
 ```
 
-`--remote` is opt-in. It installs TigerVNC and Mesa software rendering, creates a
-persistent COSMIC session, synchronizes the nested desktop with VNC resizes, and
-imports the inner Wayland environment for D-Bus activated applications. It does
-not install another desktop environment. It binds VNC to loopback and does not
-change cloud security groups, firewalls, or SSH authentication. Use a dedicated
-remote desktop user; sharing its user bus with a physical COSMIC session is not supported.
+`--remote` is opt-in. The entire display path uses Wayland:
+
+```text
+Screens / VNC viewer → SSH → WayVNC → headless Sway host → COSMIC Wayland desktop
+```
+
+The host supplies a virtual output and native remote input on GPU-less machines;
+COSMIC remains the visible desktop. Sway's Xwayland support is disabled, and
+COSMIC runs with `WINIT_UNIX_BACKEND=wayland` and `COSMIC_DISABLE_XWAYLAND=1`.
+Neither Xvnc nor Xwayland is started. Native Wayland applications work; X11-only
+applications are deliberately unsupported in this remote profile.
+
+VNC binds to loopback and is protected by the SSH tunnel. Setup does not change
+cloud security groups, firewalls, or SSH authentication. Use a dedicated remote
+desktop user; sharing its user bus with a physical COSMIC session is not supported.
+
+The default is 1920×1200 at 1× scale with a maximum VNC update rate of 30 fps.
+This is a responsiveness-first profile for CPU-rendered cloud instances without
+a GPU. `--fps=15|24|30|60` selects another update cap. The remote profile preserves
+the dock's auto-hide preference rather than forcing it to remain visible.
 
 Forward TCP 5901 through SSH:
 
@@ -50,15 +64,17 @@ bash install.sh --remote --scale=2 --geometry=3024x1850
 subtract-remote setup --scale 2 --geometry 3024x1850
 ```
 
-The remote helper applies 200% COSMIC scaling and reapplies it after framebuffer
-resizes. Match the physical framebuffer to the viewer's backing pixels. Resampling
+The remote helper applies 200% COSMIC scaling and reapplies it after native host
+output resizes. Match the physical framebuffer to the viewer's backing pixels. Resampling
 to an arbitrary fractional window size can still soften text; the installer cannot
 force a remote client's rendering or compression settings.
 
-For **Screens 5**, edit the connection, select **Controls**, and set **Compression**
-to **Never**. Its High Performance/Retina display controls apply to compatible Mac
-servers, not this Linux VNC server. For TigerVNC, disable JPEG and automatic quality
-reduction (`NoJPEG=1 FullColor=1 AutoSelect=0`), and use a Retina-capable build.
+For **Screens 5**, edit the connection and select **Controls**. Compression can
+trade image quality for responsiveness; **Never** prioritizes sharpness and can
+increase traffic. Its High Performance/Retina display controls apply to compatible
+Mac servers, not this Linux VNC server. Start with the default 1920×1200 profile
+when latency matters. For a lossless TigerVNC connection, disable JPEG and automatic
+quality reduction (`NoJPEG=1 FullColor=1 AutoSelect=0`), and use a Retina-capable build.
 Neither turning up JPEG quality nor enlarging fonts can recover missing pixels.
 
 Sources: [Screens image quality settings](https://help.edovia.com/en/screens-5/features/images-quality)
@@ -67,16 +83,33 @@ and [Screens High Performance requirements](https://help.edovia.com/en/screens-5
 ## Search and modifier keys
 
 COSMIC's default search shortcut requires a **press and release** of Super.
+The headless Wayland host gives the fullscreen COSMIC window keyboard focus.
+The display tracker primes its initial focus/redraw using native host IPC.
 A viewer's sticky modifier control may only press or hold the key. Test both key
 events with the actual client rather than declaring success because a server
 process is running. The remote profile also adds **Ctrl+Alt+Space**, unless that
 combination already has a custom assignment. This avoids dependence on a macOS
 Command/Super mapping. The remote profile never remaps every Alt or Command key.
 
+## Remote runtime packages
+
+For remote setups, the installer downloads a `subtract-wayvnc_*_<arch>.deb`
+release asset. It bundles WayVNC 0.10.2, NeatVNC 1.0.4 and AML 1.0.0 in
+`/opt/subtract/wayvnc`, without replacing distribution libraries. This version
+supports legacy VNC password authentication for clients such as Screens, while
+SSH provides encryption. Its configuration is private and its listener stays on
+`127.0.0.1:5901`.
+
+If a matching runtime asset is unavailable, `subtract-remote setup` builds and
+installs this package using `scripts/build_wayvnc_deb.sh --install`. Source builds
+require development tools; release assets avoid those tools on deployed images.
+
 ## Window controls: actual scope
 
 The GTK theme and `org.gnome.desktop.wm.preferences button-layout` can affect GTK
 client-side titlebars. Subtract Settings implements its own left-side controls.
+The package explicitly depends on the `gsettings` command and desktop schemas;
+minimal server images may otherwise silently skip the GTK button layout.
 Stock COSMIC applications use statically linked libcosmic header bars; neither
 GTK CSS nor a new installer setting can move or recolor those buttons. The
 reference patch under `patches/` is not applied by this installer and is not a

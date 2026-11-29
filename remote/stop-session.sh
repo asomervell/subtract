@@ -16,4 +16,3 @@ case "$pid" in
         ;;
 esac
 systemctl --user stop 'cosmic-*.scope' 2>/dev/null || true
-tigervncserver -kill :1 2>/dev/null || true

@@ -43,12 +43,15 @@ subtract-revert
 ### Headless servers and VNC
 
 Use `bash install.sh --remote` on a dedicated desktop user to add a localhost-only
-TigerVNC session running COSMIC with software rendering. Connect through an SSH
+WayVNC session running COSMIC with software rendering. The headless host and
+COSMIC both use Wayland; Xvnc and Xwayland are disabled. Connect through an SSH
 tunnel; the installer does not open public VNC ports. See
 [remote installation and acceptance checks](docs/remote-desktop.md) for setup,
 keyboard shortcuts, lifecycle, and the limits of native traffic-light styling.
 For a 2× Retina client, use `--remote --scale=2 --geometry=3024x1850` for a
 1512×925 logical desktop, and disable lossy compression in the viewer.
+The remote default is 1920×1200 at 1× and at most 30 fps for responsiveness on
+cloud instances without a GPU. The Retina profile needs more rendering capacity.
 
 Run `subtract-doctor` after installation. `subtract-apps --repair` removes orphan
 dock pins or uses an already installed browser instead of pinning missing Chrome.

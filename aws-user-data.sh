@@ -36,7 +36,7 @@ chmod 0644 /opt/subtract-bootstrap/install.sh
 
 # cloud-init runs as root; the desktop installer must run as its owning user.
 runuser -l ubuntu -c \
-    'bash /opt/subtract-bootstrap/install.sh --remote --scale=2 --geometry=3024x1850'
+    'bash /opt/subtract-bootstrap/install.sh --remote --scale=1 --geometry=1920x1200 --fps=30'
 
 # Written only after installation and remote-service readiness checks succeed.
 touch /var/lib/subtract-bootstrap.complete
