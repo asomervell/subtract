@@ -189,7 +189,7 @@ def main():
         raise SystemExit('Unsupported saved VNC credential format; credentials were left unchanged')
     private_write(config / 'wayvnc.conf',
                   'address=127.0.0.1\nport=5901\nenable_auth=true\n'
-                  f'password={password}\nrelax_encryption=true\nallow_broken_crypto=true\n')
+                  f'username={user}\npassword={password}\nrelax_encryption=true\nallow_broken_crypto=true\n')
     width, height = geometry.split('x')
     private_write(config / 'host.conf', host_config(config, width, height, args.fps))
     private_write(config / 'fps', str(args.fps) + '\n')
@@ -220,6 +220,7 @@ def main():
     print('VNC listens on localhost:5901; no firewall ports were opened.')
     print(f'Tunnel from your computer: ssh -N -L 5901:127.0.0.1:5901 {user}@SERVER')
     print('Then open vnc://127.0.0.1:5901. Password: ' + str(config / 'credentials.txt'))
+    print(f'For username-based VNC authentication, use {user} with that same VNC password.')
     print('Search: press and release Super, or Ctrl+Alt+Space. A held modifier alone does not activate it.')
     print(f'Render profile: {geometry} physical pixels, {args.scale}x COSMIC scale, max {args.fps} fps.')
     if active:

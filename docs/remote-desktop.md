@@ -39,6 +39,11 @@ Connect your viewer to `127.0.0.1:5901`. The generated VNC password is stored in
 VNC password is eight characters; SSH provides transport encryption. No
 credentials are committed or printed by the installer.
 
+Clients may negotiate a username-based method automatically (including Apple
+Diffie-Hellman), even when legacy VNC password authentication is also offered.
+For these methods, use the dedicated desktop account name (for example `ubuntu`)
+with the same generated **VNC password**. This is independent of the SSH login.
+
 ## Lifecycle
 
 ```sh
