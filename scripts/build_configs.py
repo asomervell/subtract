@@ -224,7 +224,7 @@ def ron_font(family: str, indent: str = "") -> str:
     )
 
 
-def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -> str:
+def ron_palette(name: str, p: dict[str, str], brand_accents: dict[str, str], is_dark: bool, indent: str = "") -> str:
     i = indent
     i2 = indent + "    "
     bg = with_alpha(p["bg"], "FF")
@@ -233,33 +233,37 @@ def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -
     succ = with_alpha(p["success"], "FF")
     warn = with_alpha(p["warning"], "FF")
     dest = with_alpha(p["destructive"], "FF")
+    info = with_alpha(brand_accents.get("info", p["accent"]), "FF")
+    violet = with_alpha(brand_accents.get("violet", p["accent"]), "FF")
+    fuchsia = with_alpha(brand_accents.get("fuchsia", p["destructive"]), "FF")
 
     if is_dark:
+        # Warm stone / neutral shell ramp from brand.tryhamster.com
         neutrals = [
             "#000000FF",
-            "#090A0BFF",
-            "#151618FF",
-            "#26292DFF",
-            "#3A3E45FF",
-            "#545963FF",
-            "#737884FF",
-            "#969BA6FF",
-            "#B9BDC6FF",
-            "#DCDFE4FF",
-            "#FFFFFFFF",
+            "#0B0B0BFF",
+            "#141414FF",
+            "#171717FF",
+            "#212121FF",
+            "#2B2523FF",
+            "#52525BFF",
+            "#71717BFF",
+            "#9F9FA9FF",
+            "#D4D4D8FF",
+            "#FAFAFAFF",
         ]
     else:
         neutrals = [
             "#FFFFFFFF",
-            "#ECEEF1FF",
-            "#D4D8DFFF",
-            "#B7BDC7FF",
-            "#949BA7FF",
-            "#717885FF",
-            "#545A66FF",
-            "#3B4049FF",
-            "#24272EFF",
-            "#111317FF",
+            "#FAFAF9FF",
+            "#F4F4F5FF",
+            "#E4E4E7FF",
+            "#D4D4D8FF",
+            "#A1A1AAFF",
+            "#71717BFF",
+            "#52525BFF",
+            "#27272AFF",
+            "#171719FF",
             "#000000FF",
         ]
 
@@ -272,10 +276,10 @@ def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -
         f'{i2}gray_1: "{bg}",\n'
         f'{i2}gray_2: "{pri}",\n'
         + "".join(f'{i2}neutral_{idx}: "{col}",\n' for idx, col in enumerate(neutrals))
-        + f'{i2}accent_blue: "{acc}",\n'
-        f'{i2}accent_indigo: "{acc}",\n'
-        f'{i2}accent_purple: "{acc}",\n'
-        f'{i2}accent_pink: "{dest}",\n'
+        + f'{i2}accent_blue: "{info}",\n'
+        f'{i2}accent_indigo: "{violet}",\n'
+        f'{i2}accent_purple: "{violet}",\n'
+        f'{i2}accent_pink: "{fuchsia}",\n'
         f'{i2}accent_red: "{dest}",\n'
         f'{i2}accent_orange: "{warn}",\n'
         f'{i2}accent_yellow: "{warn}",\n'
@@ -284,9 +288,9 @@ def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -
         f'{i2}ext_warm_grey: "{with_alpha(p["text_muted"], "FF")}",\n'
         f'{i2}ext_orange: "{warn}",\n'
         f'{i2}ext_yellow: "{warn}",\n'
-        f'{i2}ext_blue: "{acc}",\n'
-        f'{i2}ext_purple: "{acc}",\n'
-        f'{i2}ext_pink: "{dest}",\n'
+        f'{i2}ext_blue: "{info}",\n'
+        f'{i2}ext_purple: "{violet}",\n'
+        f'{i2}ext_pink: "{fuchsia}",\n'
         f'{i2}ext_indigo: "{acc}",\n'
         f"{i})"
     )
@@ -374,7 +378,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "name": f'"{name}"',
         "is_dark": "true" if is_dark else "false",
         "is_high_contrast": "false",
-        "palette": ron_palette(name, p, is_dark),
+        "palette": ron_palette(name, p, cfg.get("brand_accents", {}), is_dark),
         "spacing": ron_spacing(geom["spacing"]),
         "corner_radii": ron_corner_radii(geom["corner_radii"]),
         "gaps": f"({geom['gaps'][0]}, {geom['gaps'][1]})",
@@ -559,7 +563,7 @@ def build_builder_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     tag = "Dark" if is_dark else "Light"
 
     return {
-        "palette": f"{tag}({ron_palette(name, p, is_dark)})",
+        "palette": f"{tag}({ron_palette(name, p, cfg.get('brand_accents', {}), is_dark)})",
         "spacing": ron_spacing(geom["spacing"]),
         "corner_radii": ron_corner_radii(geom["corner_radii"]),
         "neutral_tint": "None",
@@ -948,6 +952,8 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       <div class="mode-tabs">
         <button id="tab-dark" class="tab active" onclick="setMode('dark')">Subtract Dark</button>
         <button id="tab-light" class="tab" onclick="setMode('light')">Subtract Light</button>
+        <button class="pick-btn" onclick="setAccentPreset('orchid')">Accent: Electric Orchid (#8E51FF)</button>
+        <button class="pick-btn" onclick="setAccentPreset('mono')">Accent: Monochrome Ink</button>
       </div>
       <div class="desktop-stage" id="stage">
         <div class="top-bar" id="top-bar">
@@ -1071,6 +1077,16 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     }}
 
     function setMode(m) {{ mode = m; render(); }}
+    function setAccentPreset(kind) {{
+      if (kind === 'orchid') {{
+        cfg.dark.accent = '#8E51FF'; cfg.dark.accent_on = '#FAFAFA';
+        cfg.light.accent = '#8E51FF'; cfg.light.accent_on = '#FAFAFA';
+      }} else {{
+        cfg.dark.accent = '#FAFAFA'; cfg.dark.accent_on = '#141414';
+        cfg.light.accent = '#171719'; cfg.light.accent_on = '#FAFAF9';
+      }}
+      render();
+    }}
     function selectIconTheme(name) {{
       cfg.icons.dark = name;
       cfg.icons.light = name;

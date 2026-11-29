@@ -5,7 +5,8 @@
     "dark_theme_name": "Subtract Dark",
     "light_theme_name": "Subtract Light",
     "layout_id": "subtract-glass",
-    "layout_name": "Subtract (Translucent Menu Bar + Floating Dock)"
+    "layout_name": "Subtract (Translucent Menu Bar + Floating Dock)",
+    "color_source": "https://brand.tryhamster.com/"
   },
   "default_mode": {
     "is_dark": true,
@@ -34,11 +35,11 @@
     "gaps": [0, 8],
     "corner_radii": {
       "radius_0": 0.0,
-      "radius_xs": 5.0,
-      "radius_s": 8.0,
-      "radius_m": 12.0,
-      "radius_l": 16.0,
-      "radius_xl": 22.0
+      "radius_xs": 4.0,
+      "radius_s": 7.0,
+      "radius_m": 10.5,
+      "radius_l": 14.0,
+      "radius_xl": 20.0
     },
     "spacing": {
       "space_none": 0,
@@ -111,7 +112,7 @@
     "margin": 6,
     "spacing": 4,
     "padding_override": 5,
-    "border_radius_override": 16,
+    "border_radius_override": 14,
     "autohide": "Never",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",
@@ -119,37 +120,45 @@
       "com.system76.CosmicAppletMinimize"
     ]
   },
+  "brand_accents": {
+    "violet": "#8E51FF",
+    "fuchsia": "#E12AFB",
+    "info": "#2B7FFF",
+    "success": "#00C950",
+    "warning": "#FF6900",
+    "destructive": "#FB2C36"
+  },
   "dark": {
-    "bg": "#151618",
-    "primary": "#1D1F22",
-    "secondary": "#26292D",
-    "component": "#2A2D32",
-    "text": "#F2F3F5",
-    "text_muted": "#989DA6",
-    "divider": "#32363C",
-    "border": "#484D56",
-    "accent": "#E2E5EB",
-    "accent_on": "#111214",
-    "success": "#78C298",
-    "warning": "#D8B67A",
-    "destructive": "#D98282",
+    "bg": "#141414",
+    "primary": "#171717",
+    "secondary": "#212121",
+    "component": "#212121",
+    "text": "#FAFAFA",
+    "text_muted": "#9F9FA9",
+    "divider": "#212121",
+    "border": "#2B2523",
+    "accent": "#8E51FF",
+    "accent_on": "#FAFAFA",
+    "success": "#00C950",
+    "warning": "#FF6900",
+    "destructive": "#FB2C36",
     "shade": "#00000059",
     "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-dark.png"
   },
   "light": {
-    "bg": "#ECEEF1",
-    "primary": "#F5F6F8",
-    "secondary": "#FFFFFF",
+    "bg": "#FAFAF9",
+    "primary": "#FFFFFF",
+    "secondary": "#F4F4F5",
     "component": "#FFFFFF",
-    "text": "#16181C",
-    "text_muted": "#5E636E",
-    "divider": "#D4D8DF",
-    "border": "#BCC2CC",
-    "accent": "#22252B",
-    "accent_on": "#FFFFFF",
-    "success": "#2D7A4F",
-    "warning": "#9A6B1F",
-    "destructive": "#A83B3B",
+    "text": "#171719",
+    "text_muted": "#71717B",
+    "divider": "#E4E4E7",
+    "border": "#D4D4D8",
+    "accent": "#8E51FF",
+    "accent_on": "#FAFAFA",
+    "success": "#00C950",
+    "warning": "#FF6900",
+    "destructive": "#FB2C36",
     "shade": "#00000018",
     "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-light.png"
   }
