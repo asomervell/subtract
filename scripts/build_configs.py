@@ -10,7 +10,10 @@ from __future__ import annotations
 import base64
 import html
 import json
+import math
 import shutil
+import struct
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +23,72 @@ GEN_DIR = ROOT / "generated"
 COSMIC_DIR = GEN_DIR / "cosmic"
 BUNDLES_DIR = GEN_DIR / "theme-bundles"
 LAYOUT_DIR = GEN_DIR / "layout"
+WALLPAPERS_DIR = GEN_DIR / "wallpapers"
 PREVIEW_PATH = ROOT / "preview.html"
+
+
+# ---------------------------------------------------------------------------
+# Minimalist Paper & Architectural Stone PNG Wallpaper Generator (zero deps)
+# ---------------------------------------------------------------------------
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+def generate_wallpaper_png(
+    out_path: Path,
+    c_tl: tuple[int, int, int],
+    c_br: tuple[int, int, int],
+    glow: tuple[int, int, int],
+    grain_amp: int = 2,
+    width: int = 1280,
+    height: int = 800,
+) -> None:
+    """Create a serene, fine-grained cotton-paper or architectural-stone PNG."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Deterministic lightweight noise tile (64x64) for subtle matte paper grain
+    tile_w, tile_h = 64, 64
+    tile = []
+    seed = 1337
+    for _ in range(tile_h):
+        row = []
+        for _ in range(tile_w):
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+            # Triangular noise in [-grain_amp, +grain_amp]
+            n = ((seed >> 16) & 255) / 255.0 - 0.5
+            row.append(round(n * 2 * grain_amp))
+        tile.append(row)
+
+    # Precompute x-factors
+    xs = [x / (width - 1) for x in range(width)]
+    # Soft studio-light glow centered near upper-left (0.28, 0.24)
+    gx_sq = [(u - 0.28) ** 2 for u in xs]
+
+    raw = bytearray()
+    for y in range(height):
+        v = y / (height - 1)
+        gy_sq = (v - 0.24) ** 2
+        trow = tile[y & 63]
+        raw.append(0)  # PNG filter type 0 (None)
+        for x in range(width):
+            u = xs[x]
+            t = 0.55 * u + 0.45 * v
+            d2 = gx_sq[x] + gy_sq
+            g = math.exp(-d2 * 3.8) * 0.35
+            noise = trow[x & 63]
+
+            r = c_tl[0] + (c_br[0] - c_tl[0]) * t + (glow[0] - c_tl[0]) * g + noise
+            gr = c_tl[1] + (c_br[1] - c_tl[1]) * t + (glow[1] - c_tl[1]) * g + noise
+            b = c_tl[2] + (c_br[2] - c_tl[2]) * t + (glow[2] - c_tl[2]) * g + noise
+            raw.append(0 if r < 0 else 255 if r > 255 else int(r))
+            raw.append(0 if gr < 0 else 255 if gr > 255 else int(gr))
+            raw.append(0 if b < 0 else 255 if b > 255 else int(b))
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(raw), level=6)
+    png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
+    out_path.write_bytes(png)
 
 
 # ---------------------------------------------------------------------------
@@ -238,34 +306,34 @@ def ron_palette(name: str, p: dict[str, str], brand_accents: dict[str, str], is_
     fuchsia = with_alpha(brand_accents.get("fuchsia", p["destructive"]), "FF")
 
     if is_dark:
-        # Pure warm Stone + Paper ink ramp (zero blue cast)
+        # Pure architectural charcoal-stone + paper ink ramp (zero brown, zero blue)
         neutrals = [
-            "#0B0A09FF",
-            "#120E0BFF",
-            "#161412FF",
-            "#1C1A18FF",
-            "#251F1DFF",
-            "#2B2523FF",
-            "#57534EFF",
-            "#78716CFF",
-            "#A8A29EFF",
-            "#D6D3CDFF",
-            "#F4F1EAFF",
+            "#0A0A09FF",
+            "#10100FFF",
+            "#141413FF",
+            "#1A1A19FF",
+            "#232321FF",
+            "#2C2B29FF",
+            "#575652FF",
+            "#787671FF",
+            "#9C9A95FF",
+            "#D8D6CEFF",
+            "#F6F5F0FF",
         ]
     else:
-        # Warm Paper + Stone ink ramp (zero blue cast)
+        # Crisp cotton paper + charcoal ink ramp (zero brown, zero blue)
         neutrals = [
-            "#FDFCF8FF",
-            "#FAFAF9FF",
-            "#F7F6F0FF",
-            "#EFECE4FF",
-            "#E2DDD2FF",
-            "#CFC9BCFF",
-            "#A8A29EFF",
-            "#78716CFF",
-            "#44403CFF",
-            "#292524FF",
-            "#1C1917FF",
+            "#FFFFFFFF",
+            "#FCFCFAFF",
+            "#F7F6F2FF",
+            "#F0EFE9FF",
+            "#E5E4DEFF",
+            "#D6D4CCFF",
+            "#A6A49DFF",
+            "#73716CFF",
+            "#444340FF",
+            "#262523FF",
+            "#181817FF",
         ]
 
     return (
@@ -717,7 +785,9 @@ def svg_data_uri(path: Path) -> str:
     return f"data:image/svg+xml;base64,{b64}"
 
 
-def generate_preview_html(cfg: dict[str, Any]) -> None:
+def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -> None:
+    paper_uri = "data:image/png;base64," + base64.b64encode(paper_wp.read_bytes()).decode("ascii")
+    stone_uri = "data:image/png;base64," + base64.b64encode(stone_wp.read_bytes()).decode("ascii")
     icons_root = Path("/usr/share/icons")
     theme_cards = []
     for theme_name, desc in CANDIDATE_THEMES:
@@ -772,8 +842,8 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     body {{
       margin: 0;
       font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-      background: #12100E;
-      color: #F4F1EA;
+      background: #F4F3EE;
+      color: #181817;
       padding: 28px;
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
@@ -781,32 +851,28 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     h1, h2 {{ margin: 0 0 10px; font-weight: 500; letter-spacing: -0.025em; }}
     .wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 26px; }}
     .card {{
-      background: #1C1A18;
-      border: 1px solid #2E2926;
+      background: #FCFCFA;
+      border: 1px solid #E5E4DE;
       border-radius: 14px;
       padding: 24px;
     }}
-    .muted {{ color: #A8A29E; font-size: 0.9rem; }}
+    .muted {{ color: #73716C; font-size: 0.9rem; }}
     .desktop-stage {{
       position: relative;
-      height: 380px;
+      height: 400px;
       border-radius: 14px;
       overflow: hidden;
-      background:
-        radial-gradient(circle at 22% 28%, #574B42 0%, transparent 55%),
-        radial-gradient(circle at 78% 72%, #3D352E 0%, transparent 52%),
-        linear-gradient(140deg, #251F1D 0%, #120E0B 100%);
+      background-image: url("{paper_uri}");
+      background-size: cover;
+      background-position: center;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      border: 1px solid rgba(244,241,234,0.08);
+      border: 1px solid #DEDCD4;
     }}
-    .desktop-stage.light-stage {{
-      background:
-        radial-gradient(circle at 22% 28%, #E6DFD1 0%, transparent 55%),
-        radial-gradient(circle at 78% 72%, #D7CFC0 0%, transparent 52%),
-        linear-gradient(140deg, #F7F6F0 0%, #EAE4D7 100%);
-      border: 1px solid rgba(28,25,23,0.10);
+    .desktop-stage.dark-stage {{
+      background-image: url("{stone_uri}");
+      border: 1px solid #2C2B29;
     }}
     .top-bar {{
       height: 28px;
@@ -882,10 +948,10 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #251F1D;
+      background: #F4F3EE;
       padding: 8px 11px;
       border-radius: 10px;
-      border: 1px solid #352F2B;
+      border: 1px solid #E5E4DE;
       font-size: 12.5px;
     }}
     .picker input[type="color"] {{
@@ -897,21 +963,21 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     }}
     .mode-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }}
     .tab, .pick-btn {{
-      background: #251F1D;
-      color: #F4F1EA;
-      border: 1px solid #3D3733;
+      background: #F0EFE9;
+      color: #181817;
+      border: 1px solid #D6D4CC;
       padding: 6px 13px;
       border-radius: 8px;
       cursor: pointer;
       font-size: 13px;
       font-weight: 500;
     }}
-    .tab.active {{ background: #F4F1EA; color: #161412; border-color: #F4F1EA; }}
+    .tab.active {{ background: #181817; color: #F7F6F2; border-color: #181817; }}
     .theme-row {{
       padding: 15px;
       border-radius: 12px;
-      background: #221E1B;
-      border: 1px solid #332D29;
+      background: #F7F6F2;
+      border: 1px solid #E5E4DE;
       margin-top: 12px;
     }}
     .theme-row.not-installed {{ opacity: 0.72; }}
@@ -935,20 +1001,22 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       gap: 6px;
       padding: 10px 6px;
       border-radius: 9px;
-      background: rgba(244,241,234,0.035);
+      background: #FFFFFF;
+      border: 1px solid #EAE9E3;
       font-size: 11.5px;
-      color: #C7C1B8;
+      color: #5C5A55;
     }}
     .icon-cell img {{ width: 38px; height: 38px; object-fit: contain; }}
-    .placeholder {{ width: 38px; height: 38px; display: grid; place-items: center; color: #665F59; }}
+    .placeholder {{ width: 38px; height: 38px; display: grid; place-items: center; color: #9C9A95; }}
     pre {{
-      background: #12100E;
-      border: 1px solid #2E2926;
+      background: #F4F3EE;
+      border: 1px solid #E5E4DE;
       border-radius: 12px;
       padding: 14px;
       overflow-x: auto;
       font-family: "JetBrains Mono", monospace;
       font-size: 12px;
+      color: #181817;
     }}
   </style>
 </head>
@@ -958,10 +1026,10 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       <h1>Subtract — Translucent Glass &amp; Palette Playground</h1>
       <p class="muted">Minimal macOS-like polish, ultra-clean typography, pointer-first floating windows, distraction-free glass. Plug your own Dark / Light hex colors in below and copy the JSON back into <code>palette.json</code>.</p>
       <div class="mode-tabs">
-        <button id="tab-dark" class="tab active" onclick="setMode('dark')">Subtract Dark</button>
-        <button id="tab-light" class="tab" onclick="setMode('light')">Subtract Light</button>
-        <button class="pick-btn" onclick="setAccentPreset('orchid')">Accent: Electric Orchid (#8E51FF)</button>
+        <button id="tab-light" class="tab active" onclick="setMode('light')">Subtract Paper (Light)</button>
+        <button id="tab-dark" class="tab" onclick="setMode('dark')">Subtract Stone (Dark)</button>
         <button class="pick-btn" onclick="setAccentPreset('mono')">Accent: Monochrome Ink</button>
+        <button class="pick-btn" onclick="setAccentPreset('orchid')">Accent: Electric Orchid (#8E51FF)</button>
       </div>
       <div class="desktop-stage" id="stage">
         <div class="top-bar" id="top-bar">
@@ -1011,7 +1079,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
 
   <script>
     const cfg = {palette_json_str};
-    let mode = 'dark';
+    let mode = 'light';
     const fields = [
       ['bg', 'Glass BG'],
       ['primary', 'Primary Surface'],
@@ -1037,7 +1105,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       const p = cfg[mode];
       document.getElementById('tab-dark').classList.toggle('active', mode === 'dark');
       document.getElementById('tab-light').classList.toggle('active', mode === 'light');
-      document.getElementById('stage').classList.toggle('light-stage', mode === 'light');
+      document.getElementById('stage').classList.toggle('dark-stage', mode === 'dark');
       const bar = document.getElementById('top-bar');
       bar.style.background = hexToRgba(p.bg, 0.68);
       bar.style.color = p.text;
@@ -1074,7 +1142,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       for (const [k, label] of fields) {{
         const div = document.createElement('label');
         div.className = 'picker';
-        div.innerHTML = `<span>${{label}}<br><code style="color:#A8A29E">${{p[k]}}</code></span><input type="color" value="${{p[k].slice(0,7)}}" />`;
+        div.innerHTML = `<span>${{label}}<br><code style="color:#73716C">${{p[k]}}</code></span><input type="color" value="${{p[k].slice(0,7)}}" />`;
         div.querySelector('input').addEventListener('input', (e) => {{
           cfg[mode][k] = e.target.value.toUpperCase();
           render();
@@ -1091,11 +1159,11 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     function setMode(m) {{ mode = m; render(); }}
     function setAccentPreset(kind) {{
       if (kind === 'orchid') {{
-        cfg.dark.accent = '#8E51FF'; cfg.dark.accent_on = '#F4F1EA';
-        cfg.light.accent = '#8E51FF'; cfg.light.accent_on = '#F7F6F0';
+        cfg.dark.accent = '#8E51FF'; cfg.dark.accent_on = '#F6F5F0';
+        cfg.light.accent = '#8E51FF'; cfg.light.accent_on = '#F7F6F2';
       }} else {{
-        cfg.dark.accent = '#F4F1EA'; cfg.dark.accent_on = '#161412';
-        cfg.light.accent = '#1C1917'; cfg.light.accent_on = '#F7F6F0';
+        cfg.dark.accent = '#F6F5F0'; cfg.dark.accent_on = '#141413';
+        cfg.light.accent = '#181817'; cfg.light.accent_on = '#F7F6F2';
       }}
       render();
     }}
@@ -1298,11 +1366,30 @@ def main() -> None:
     if stock_icon.is_file():
         shutil.copy2(stock_icon, layout_root / "icon.png")
 
-    # 7. Interactive visual preview
-    generate_preview_html(cfg)
+    # 7. Generate bespoke Cotton Paper & Architectural Stone wallpapers
+    paper_wp = WALLPAPERS_DIR / "subtract-paper.png"
+    stone_wp = WALLPAPERS_DIR / "subtract-stone.png"
+    generate_wallpaper_png(
+        paper_wp,
+        c_tl=(248, 247, 243),   # #F8F7F3 cotton paper
+        c_br=(235, 233, 226),   # #EBE9E2 soft stone-paper
+        glow=(253, 252, 249),   # airy gallery highlight
+        grain_amp=2,
+    )
+    generate_wallpaper_png(
+        stone_wp,
+        c_tl=(29, 29, 27),      # #1D1D1B architectural stone
+        c_br=(18, 18, 17),      # #121211 deep charcoal stone
+        glow=(42, 41, 39),      # subtle neutral chalk sheen (zero brown)
+        grain_amp=2,
+    )
+
+    # 8. Interactive visual preview
+    generate_preview_html(cfg, paper_wp, stone_wp)
     print(f"Generated Subtract COSMIC configs in {COSMIC_DIR}")
     print(f"Generated Subtract Theme Bundles in {BUNDLES_DIR}")
     print(f"Generated Subtract Layout preset in {layout_root}")
+    print(f"Generated Subtract Wallpapers in {WALLPAPERS_DIR}")
     print(f"Generated interactive preview at {PREVIEW_PATH}")
 
 

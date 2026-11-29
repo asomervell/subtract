@@ -14,6 +14,7 @@ rm -rf "$STAGE"
 mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/share/${PKG_NAME}/cosmic" \
+  "$STAGE/usr/share/backgrounds/${PKG_NAME}" \
   "$STAGE/usr/share/cosmic" \
   "$STAGE/usr/share/cosmic-layouts/$LAYOUT_ID" \
   "$STAGE/usr/bin" \
@@ -23,6 +24,9 @@ mkdir -p \
 
 # 1. Higher-priority system defaults (zero conflicts with Pop!_OS packages)
 cp -a "$ROOT/generated/cosmic/." "$STAGE/usr/share/${PKG_NAME}/cosmic/"
+
+# 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers
+cp -a "$ROOT/generated/wallpapers/." "$STAGE/usr/share/backgrounds/${PKG_NAME}/"
 
 # 2. Native COSMIC Theme Bundles (Subtract Dark & Subtract Light)
 cp -a "$ROOT/generated/theme-bundles/." "$STAGE/usr/share/cosmic/"

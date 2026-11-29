@@ -2,14 +2,14 @@
   "meta": {
     "package_name": "subtract",
     "version": "0.1.0",
-    "dark_theme_name": "Subtract Dark",
-    "light_theme_name": "Subtract Light",
+    "dark_theme_name": "Subtract Stone",
+    "light_theme_name": "Subtract Paper",
     "layout_id": "subtract-glass",
     "layout_name": "Subtract (Translucent Menu Bar + Floating Dock)",
-    "color_source": "https://brand.tryhamster.com/ (Warm Stone, Paper & Monochrome Ink)"
+    "color_source": "https://brand.tryhamster.com/ (Paper, Architectural Stone & Monochrome Ink)"
   },
   "default_mode": {
-    "is_dark": true,
+    "is_dark": false,
     "auto_switch": false
   },
   "typography": {
@@ -27,8 +27,8 @@
     "panel": true,
     "applets": true,
     "maximized_apps": false,
-    "transparent_bg_alpha": "AD",
-    "transparent_component_alpha": "B8"
+    "transparent_bg_alpha": "B3",
+    "transparent_component_alpha": "C2"
   },
   "geometry": {
     "active_hint_px": 0,
@@ -123,43 +123,43 @@
   "brand_accents": {
     "violet": "#8E51FF",
     "fuchsia": "#E12AFB",
-    "info": "#78716C",
+    "info": "#73716C",
     "success": "#00C950",
     "warning": "#FF6900",
     "destructive": "#FB2C36"
   },
   "dark": {
-    "bg": "#161412",
-    "primary": "#1C1A18",
-    "secondary": "#251F1D",
-    "component": "#2B2523",
-    "text": "#F4F1EA",
-    "text_muted": "#A8A29E",
-    "divider": "#2E2926",
-    "border": "#3D3733",
-    "accent": "#F4F1EA",
-    "accent_on": "#161412",
+    "bg": "#141413",
+    "primary": "#1A1A19",
+    "secondary": "#232321",
+    "component": "#292826",
+    "text": "#F6F5F0",
+    "text_muted": "#9C9A95",
+    "divider": "#2C2B29",
+    "border": "#3A3936",
+    "accent": "#F6F5F0",
+    "accent_on": "#141413",
     "success": "#00C950",
     "warning": "#FF6900",
     "destructive": "#FB2C36",
     "shade": "#00000059",
-    "wallpaper": "/usr/share/backgrounds/cosmic/system76-dunes.png"
+    "wallpaper": "/usr/share/backgrounds/subtract/subtract-stone.png"
   },
   "light": {
-    "bg": "#F7F6F0",
-    "primary": "#FAFAF9",
-    "secondary": "#EFECE4",
-    "component": "#FDFCF8",
-    "text": "#1C1917",
-    "text_muted": "#78716C",
-    "divider": "#E2DDD2",
-    "border": "#CFC9BC",
-    "accent": "#1C1917",
-    "accent_on": "#F7F6F0",
+    "bg": "#F7F6F2",
+    "primary": "#FCFCFA",
+    "secondary": "#F0EFE9",
+    "component": "#FFFFFF",
+    "text": "#181817",
+    "text_muted": "#73716C",
+    "divider": "#E5E4DE",
+    "border": "#D6D4CC",
+    "accent": "#181817",
+    "accent_on": "#F7F6F2",
     "success": "#00C950",
     "warning": "#FF6900",
     "destructive": "#FB2C36",
-    "shade": "#1C191716",
-    "wallpaper": "/usr/share/backgrounds/cosmic/system76-dunes.png"
+    "shade": "#18181714",
+    "wallpaper": "/usr/share/backgrounds/subtract/subtract-paper.png"
   }
 }
