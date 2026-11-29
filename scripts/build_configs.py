@@ -238,33 +238,34 @@ def ron_palette(name: str, p: dict[str, str], brand_accents: dict[str, str], is_
     fuchsia = with_alpha(brand_accents.get("fuchsia", p["destructive"]), "FF")
 
     if is_dark:
-        # Warm stone / neutral shell ramp from brand.tryhamster.com
+        # Pure warm Stone + Paper ink ramp (zero blue cast)
         neutrals = [
-            "#000000FF",
-            "#0B0B0BFF",
-            "#141414FF",
-            "#171717FF",
-            "#212121FF",
+            "#0B0A09FF",
+            "#120E0BFF",
+            "#161412FF",
+            "#1C1A18FF",
+            "#251F1DFF",
             "#2B2523FF",
-            "#52525BFF",
-            "#71717BFF",
-            "#9F9FA9FF",
-            "#D4D4D8FF",
-            "#FAFAFAFF",
+            "#57534EFF",
+            "#78716CFF",
+            "#A8A29EFF",
+            "#D6D3CDFF",
+            "#F4F1EAFF",
         ]
     else:
+        # Warm Paper + Stone ink ramp (zero blue cast)
         neutrals = [
-            "#FFFFFFFF",
+            "#FDFCF8FF",
             "#FAFAF9FF",
-            "#F4F4F5FF",
-            "#E4E4E7FF",
-            "#D4D4D8FF",
-            "#A1A1AAFF",
-            "#71717BFF",
-            "#52525BFF",
-            "#27272AFF",
-            "#171719FF",
-            "#000000FF",
+            "#F7F6F0FF",
+            "#EFECE4FF",
+            "#E2DDD2FF",
+            "#CFC9BCFF",
+            "#A8A29EFF",
+            "#78716CFF",
+            "#44403CFF",
+            "#292524FF",
+            "#1C1917FF",
         ]
 
     return (
@@ -771,8 +772,8 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     body {{
       margin: 0;
       font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-      background: #0c0d0f;
-      color: #f2f3f5;
+      background: #12100E;
+      color: #F4F1EA;
       padding: 28px;
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
@@ -780,25 +781,32 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     h1, h2 {{ margin: 0 0 10px; font-weight: 500; letter-spacing: -0.025em; }}
     .wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 26px; }}
     .card {{
-      background: #15171a;
-      border: 1px solid #26292f;
-      border-radius: 16px;
+      background: #1C1A18;
+      border: 1px solid #2E2926;
+      border-radius: 14px;
       padding: 24px;
     }}
-    .muted {{ color: #989da6; font-size: 0.9rem; }}
+    .muted {{ color: #A8A29E; font-size: 0.9rem; }}
     .desktop-stage {{
       position: relative;
       height: 380px;
-      border-radius: 16px;
+      border-radius: 14px;
       overflow: hidden;
       background:
-        radial-gradient(circle at 22% 28%, #4b5a6e 0%, transparent 52%),
-        radial-gradient(circle at 78% 72%, #353c49 0%, transparent 50%),
-        linear-gradient(140deg, #1d222b 0%, #0d0f13 100%);
+        radial-gradient(circle at 22% 28%, #574B42 0%, transparent 55%),
+        radial-gradient(circle at 78% 72%, #3D352E 0%, transparent 52%),
+        linear-gradient(140deg, #251F1D 0%, #120E0B 100%);
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid rgba(244,241,234,0.08);
+    }}
+    .desktop-stage.light-stage {{
+      background:
+        radial-gradient(circle at 22% 28%, #E6DFD1 0%, transparent 55%),
+        radial-gradient(circle at 78% 72%, #D7CFC0 0%, transparent 52%),
+        linear-gradient(140deg, #F7F6F0 0%, #EAE4D7 100%);
+      border: 1px solid rgba(28,25,23,0.10);
     }}
     .top-bar {{
       height: 28px;
@@ -874,10 +882,10 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #1c1f24;
+      background: #251F1D;
       padding: 8px 11px;
       border-radius: 10px;
-      border: 1px solid #2b2f37;
+      border: 1px solid #352F2B;
       font-size: 12.5px;
     }}
     .picker input[type="color"] {{
@@ -887,23 +895,23 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       background: none;
       cursor: pointer;
     }}
-    .mode-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; }}
+    .mode-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }}
     .tab, .pick-btn {{
-      background: #22262c;
-      color: #f2f3f5;
-      border: 1px solid #333842;
+      background: #251F1D;
+      color: #F4F1EA;
+      border: 1px solid #3D3733;
       padding: 6px 13px;
       border-radius: 8px;
       cursor: pointer;
       font-size: 13px;
       font-weight: 500;
     }}
-    .tab.active {{ background: #f2f3f5; color: #111214; border-color: #f2f3f5; }}
+    .tab.active {{ background: #F4F1EA; color: #161412; border-color: #F4F1EA; }}
     .theme-row {{
       padding: 15px;
       border-radius: 12px;
-      background: #1b1e23;
-      border: 1px solid #292d35;
+      background: #221E1B;
+      border: 1px solid #332D29;
       margin-top: 12px;
     }}
     .theme-row.not-installed {{ opacity: 0.72; }}
@@ -927,15 +935,15 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       gap: 6px;
       padding: 10px 6px;
       border-radius: 9px;
-      background: rgba(255,255,255,0.03);
+      background: rgba(244,241,234,0.035);
       font-size: 11.5px;
-      color: #b7bcc5;
+      color: #C7C1B8;
     }}
     .icon-cell img {{ width: 38px; height: 38px; object-fit: contain; }}
-    .placeholder {{ width: 38px; height: 38px; display: grid; place-items: center; color: #555; }}
+    .placeholder {{ width: 38px; height: 38px; display: grid; place-items: center; color: #665F59; }}
     pre {{
-      background: #0e1013;
-      border: 1px solid #242830;
+      background: #12100E;
+      border: 1px solid #2E2926;
       border-radius: 12px;
       padding: 14px;
       overflow-x: auto;
@@ -1029,6 +1037,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       const p = cfg[mode];
       document.getElementById('tab-dark').classList.toggle('active', mode === 'dark');
       document.getElementById('tab-light').classList.toggle('active', mode === 'light');
+      document.getElementById('stage').classList.toggle('light-stage', mode === 'light');
       const bar = document.getElementById('top-bar');
       bar.style.background = hexToRgba(p.bg, 0.68);
       bar.style.color = p.text;
@@ -1057,12 +1066,15 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       dock.style.background = hexToRgba(p.bg, 0.66);
       dock.style.borderColor = hexToRgba(p.border, 0.35);
 
+      const dots = document.querySelectorAll('.dock-dot');
+      dots.forEach(d => d.style.background = mode === 'light' ? 'rgba(28,25,23,0.14)' : 'rgba(244,241,234,0.14)');
+
       const ctrl = document.getElementById('controls');
       ctrl.innerHTML = '';
       for (const [k, label] of fields) {{
         const div = document.createElement('label');
         div.className = 'picker';
-        div.innerHTML = `<span>${{label}}<br><code style="color:#8b909a">${{p[k]}}</code></span><input type="color" value="${{p[k].slice(0,7)}}" />`;
+        div.innerHTML = `<span>${{label}}<br><code style="color:#A8A29E">${{p[k]}}</code></span><input type="color" value="${{p[k].slice(0,7)}}" />`;
         div.querySelector('input').addEventListener('input', (e) => {{
           cfg[mode][k] = e.target.value.toUpperCase();
           render();
@@ -1079,11 +1091,11 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     function setMode(m) {{ mode = m; render(); }}
     function setAccentPreset(kind) {{
       if (kind === 'orchid') {{
-        cfg.dark.accent = '#8E51FF'; cfg.dark.accent_on = '#FAFAFA';
-        cfg.light.accent = '#8E51FF'; cfg.light.accent_on = '#FAFAFA';
+        cfg.dark.accent = '#8E51FF'; cfg.dark.accent_on = '#F4F1EA';
+        cfg.light.accent = '#8E51FF'; cfg.light.accent_on = '#F7F6F0';
       }} else {{
-        cfg.dark.accent = '#FAFAFA'; cfg.dark.accent_on = '#141414';
-        cfg.light.accent = '#171719'; cfg.light.accent_on = '#FAFAF9';
+        cfg.dark.accent = '#F4F1EA'; cfg.dark.accent_on = '#161412';
+        cfg.light.accent = '#1C1917'; cfg.light.accent_on = '#F7F6F0';
       }}
       render();
     }}
