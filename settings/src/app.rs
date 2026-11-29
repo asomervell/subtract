@@ -5,7 +5,7 @@ use crate::cosmic_io::{
 use cosmic::app::context_drawer;
 use cosmic::iced::{Alignment, Background, Color, Length};
 use cosmic::prelude::*;
-use cosmic::widget::{self, about::About, button, icon, nav_bar, settings};
+use cosmic::widget::{self, about::About, button, icon, settings};
 use std::process::Command;
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -21,8 +21,41 @@ pub enum Page {
     System,
 }
 
+impl Page {
+    const ALL: &'static [Self] = &[
+        Self::Appearance,
+        Self::Glass,
+        Self::PanelDock,
+        Self::WindowsPointer,
+        Self::System,
+    ];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Appearance => "Appearance",
+            Self::Glass => "Glass & Surfaces",
+            Self::PanelDock => "Panel & Dock",
+            Self::WindowsPointer => "Windows & Pointer",
+            Self::System => "System & Reset",
+        }
+    }
+
+    fn icon_name(self) -> &'static str {
+        match self {
+            Self::Appearance => "preferences-desktop-appearance-symbolic",
+            Self::Glass => "display-brightness-symbolic",
+            Self::PanelDock => "preferences-desktop-display-symbolic",
+            Self::WindowsPointer => "input-touchpad-symbolic",
+            Self::System => "emblem-system-symbolic",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
+    // Navigation
+    SelectPage(Page),
+
     // Appearance
     SetDarkMode(bool),
     SetAutoSwitch(bool),
@@ -86,7 +119,7 @@ pub enum Message {
 
 pub struct SubtractSettings {
     core: cosmic::Core,
-    nav: nav_bar::Model,
+    active_page: Page,
     about: About,
     state: SubtractState,
     icon_theme_labels: Vec<String>,
@@ -122,34 +155,6 @@ impl cosmic::Application for SubtractSettings {
         core: cosmic::Core,
         _flags: Self::Flags,
     ) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let mut nav = nav_bar::Model::default();
-
-        nav.insert()
-            .text("Appearance")
-            .data::<Page>(Page::Appearance)
-            .icon(icon::from_name("preferences-desktop-appearance-symbolic"))
-            .activate();
-
-        nav.insert()
-            .text("Glass & Surfaces")
-            .data::<Page>(Page::Glass)
-            .icon(icon::from_name("display-brightness-symbolic"));
-
-        nav.insert()
-            .text("Panel & Dock")
-            .data::<Page>(Page::PanelDock)
-            .icon(icon::from_name("preferences-desktop-display-symbolic"));
-
-        nav.insert()
-            .text("Windows & Pointer")
-            .data::<Page>(Page::WindowsPointer)
-            .icon(icon::from_name("input-touchpad-symbolic"));
-
-        nav.insert()
-            .text("System & Reset")
-            .data::<Page>(Page::System)
-            .icon(icon::from_name("emblem-system-symbolic"));
-
         let about = About::default()
             .name("Subtract Settings")
             .icon(icon::from_svg_bytes(APP_ICON))
@@ -167,7 +172,7 @@ impl cosmic::Application for SubtractSettings {
 
         let mut app = Self {
             core,
-            nav,
+            active_page: Page::Appearance,
             about,
             state,
             icon_theme_labels,
@@ -189,10 +194,6 @@ impl cosmic::Application for SubtractSettings {
 
         let cmd = app.update_title();
         (app, cmd)
-    }
-
-    fn nav_model(&self) -> Option<&nav_bar::Model> {
-        Some(&self.nav)
     }
 
     fn header_start(&self) -> Vec<Element<'_, Self::Message>> {
@@ -223,7 +224,7 @@ impl cosmic::Application for SubtractSettings {
         );
         let group = widget::row::with_capacity(3)
             .spacing(8)
-            .padding([0, 6, 0, 6])
+            .padding([0, 6, 0, 10])
             .align_y(Alignment::Center)
             .push(close)
             .push(minimize)
@@ -251,14 +252,14 @@ impl cosmic::Application for SubtractSettings {
         ))
     }
 
-    fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<cosmic::Action<Self::Message>> {
-        self.nav.activate(id);
-        self.confirm_revert = false;
-        self.update_title()
-    }
-
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
         match message {
+            Message::SelectPage(page) => {
+                self.active_page = page;
+                self.confirm_revert = false;
+                return self.update_title();
+            }
+
             // --- Appearance ---
             Message::SetDarkMode(v) => {
                 self.state.is_dark = v;
@@ -517,11 +518,7 @@ impl cosmic::Application for SubtractSettings {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let spacing = cosmic::theme::spacing();
-        let page = self
-            .nav
-            .active_data::<Page>()
-            .copied()
-            .unwrap_or(Page::Appearance);
+        let page = self.active_page;
 
         let page_content: Element<'_, Message> = match page {
             Page::Appearance => self.view_appearance(),
@@ -530,6 +527,94 @@ impl cosmic::Application for SubtractSettings {
             Page::WindowsPointer => self.view_windows_pointer(),
             Page::System => self.view_system(),
         };
+
+        // Clean macOS/Linear left sidebar — no hamburger button, aligned with the settings panels
+        let mut nav_col = widget::column::with_capacity(Page::ALL.len())
+            .spacing(4)
+            .width(Length::Fill);
+
+        for &item in Page::ALL {
+            let active = item == page;
+            let row_content = widget::row::with_capacity(2)
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .push(icon::from_name(item.icon_name()).size(16))
+                .push(widget::text::body(item.title()));
+
+            let nav_btn = button::custom(row_content)
+                .width(Length::Fill)
+                .padding([10, 14])
+                .on_press(Message::SelectPage(item))
+                .class(cosmic::theme::Button::Custom {
+                    active: Box::new(move |_focused, theme| {
+                        let c = theme.cosmic();
+                        let mut s = button::Style::new();
+                        s.border_radius = c.corner_radii.radius_s.into();
+                        let fg: Color = c.on_bg_color().into();
+                        s.text_color = Some(fg);
+                        s.icon_color = Some(fg);
+                        if active {
+                            s.background = Some(Background::Color(if c.is_dark {
+                                Color::from_rgba(1.0, 1.0, 1.0, 0.11)
+                            } else {
+                                Color::from_rgba(0.0, 0.0, 0.0, 0.08)
+                            }));
+                        }
+                        s
+                    }),
+                    disabled: Box::new(|_theme| button::Style::new()),
+                    hovered: Box::new(move |_focused, theme| {
+                        let c = theme.cosmic();
+                        let mut s = button::Style::new();
+                        s.border_radius = c.corner_radii.radius_s.into();
+                        let fg: Color = c.on_bg_color().into();
+                        s.text_color = Some(fg);
+                        s.icon_color = Some(fg);
+                        s.background = Some(Background::Color(if c.is_dark {
+                            Color::from_rgba(1.0, 1.0, 1.0, if active { 0.13 } else { 0.06 })
+                        } else {
+                            Color::from_rgba(0.0, 0.0, 0.0, if active { 0.10 } else { 0.05 })
+                        }));
+                        s
+                    }),
+                    pressed: Box::new(|_focused, theme| {
+                        let c = theme.cosmic();
+                        let mut s = button::Style::new();
+                        s.border_radius = c.corner_radii.radius_s.into();
+                        let fg: Color = c.on_bg_color().into();
+                        s.text_color = Some(fg);
+                        s.icon_color = Some(fg);
+                        s.background = Some(Background::Color(if c.is_dark {
+                            Color::from_rgba(1.0, 1.0, 1.0, 0.16)
+                        } else {
+                            Color::from_rgba(0.0, 0.0, 0.0, 0.12)
+                        }));
+                        s
+                    }),
+                });
+            nav_col = nav_col.push(nav_btn);
+        }
+
+        // Top padding aligns the sidebar items cleanly with the top of the settings panels
+        let sidebar = widget::container(nav_col)
+            .width(Length::Fixed(218.0))
+            .height(Length::Fill)
+            .padding([spacing.space_m, 12, spacing.space_m, 14]);
+
+        let divider = widget::container(widget::space::vertical().width(Length::Fixed(1.0)))
+            .width(Length::Fixed(1.0))
+            .height(Length::Fill)
+            .class(cosmic::theme::Container::custom(|theme| {
+                let is_dark = theme.cosmic().is_dark;
+                widget::container::Style {
+                    background: Some(Background::Color(if is_dark {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.07)
+                    } else {
+                        Color::from_rgba(0.0, 0.0, 0.0, 0.07)
+                    })),
+                    ..Default::default()
+                }
+            }));
 
         let mut col = widget::column::with_capacity(2).spacing(spacing.space_m);
         if let Some((msg, is_err)) = &self.status_message {
@@ -552,23 +637,27 @@ impl cosmic::Application for SubtractSettings {
             .width(Length::Fill)
             .padding([spacing.space_m, spacing.space_l]);
 
-        widget::scrollable(
+        let content_pane = widget::scrollable(
             widget::container(centered)
                 .width(Length::Fill)
                 .center_x(Length::Fill),
         )
-        .height(Length::Fill)
-        .into()
+        .width(Length::Fill)
+        .height(Length::Fill);
+
+        widget::row::with_capacity(3)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .push(sidebar)
+            .push(divider)
+            .push(content_pane)
+            .into()
     }
 }
 
 impl SubtractSettings {
     fn update_title(&mut self) -> Task<cosmic::Action<Message>> {
-        let mut title = String::from("Subtract Settings");
-        if let Some(page) = self.nav.text(self.nav.active()) {
-            title.push_str(" — ");
-            title.push_str(page);
-        }
+        let title = format!("Subtract Settings — {}", self.active_page.title());
         if let Some(id) = self.core.main_window_id() {
             self.set_window_title(title, id)
         } else {
@@ -623,7 +712,7 @@ impl SubtractSettings {
                     .on_press(Message::SetDarkMode(true))
             });
 
-        let theme_section = settings::section()
+        let theme_section = subtract_section()
             .title("Palette & Mode")
             .add(
                 settings::item::builder("Active Theme")
@@ -641,7 +730,7 @@ impl SubtractSettings {
                     .toggler(self.state.sync_subtract_wallpaper, Message::SetSyncWallpaper),
             );
 
-        let style_section = settings::section()
+        let style_section = subtract_section()
             .title("Icons & Geometry")
             .add(
                 settings::item::builder("Icon Theme")
@@ -667,7 +756,7 @@ impl SubtractSettings {
                     .toggler(self.state.apply_theme_global, Message::SetApplyThemeGlobal),
             );
 
-        let cosmic_link = settings::section()
+        let cosmic_link = subtract_section()
             .title("COSMIC Appearance")
             .add(
                 settings::item::builder("Theme Bundles, Fonts & Accent Colors")
@@ -717,7 +806,7 @@ impl SubtractSettings {
         let panel_pct = format!("{}%", (self.state.panel_opacity * 100.0).round() as i32);
         let dock_pct = format!("{}%", (self.state.dock_opacity * 100.0).round() as i32);
 
-        let look_section = settings::section()
+        let look_section = subtract_section()
             .title("Surface Aesthetic")
             .add(
                 settings::item::builder("Surface Style")
@@ -744,7 +833,7 @@ impl SubtractSettings {
                     ),
             );
 
-        let frosted_section = settings::section()
+        let frosted_section = subtract_section()
             .title("Frosted Blur")
             .add(
                 settings::item::builder("Blur Strength")
@@ -787,7 +876,7 @@ impl SubtractSettings {
                     ),
             );
 
-        let opacity_section = settings::section()
+        let opacity_section = subtract_section()
             .title("Panel & Dock Translucency")
             .add(
                 settings::item::builder("Top Menu Bar Opacity")
@@ -862,7 +951,7 @@ impl SubtractSettings {
             .iter()
             .position(|m| *m == self.state.dock_autohide);
 
-        let panel_section = settings::section()
+        let panel_section = subtract_section()
             .title("Top Menu Bar")
             .add(
                 settings::item::builder("Bar Height")
@@ -892,7 +981,7 @@ impl SubtractSettings {
                     )),
             );
 
-        let mut dock_section = settings::section()
+        let mut dock_section = subtract_section()
             .title("Dock")
             .add(
                 settings::item::builder("Dock Size")
@@ -986,7 +1075,7 @@ impl SubtractSettings {
                 )),
         );
 
-        let advanced_links = settings::section()
+        let advanced_links = subtract_section()
             .title("Applet Management")
             .add(
                 settings::item::builder("Customize Panel & Dock Applets")
@@ -1025,7 +1114,7 @@ impl SubtractSettings {
             .iter()
             .position(|d| *d == self.state.interface_density);
 
-        let wm_section = settings::section()
+        let wm_section = subtract_section()
             .title("Window Behavior")
             .add(
                 settings::item::builder("Auto-tiling")
@@ -1046,7 +1135,7 @@ impl SubtractSettings {
                     ),
             );
 
-        let chrome_section = settings::section()
+        let chrome_section = subtract_section()
             .title("Titlebars & Density")
             .add(
                 settings::item::builder("Window Controls Style")
@@ -1088,7 +1177,7 @@ impl SubtractSettings {
                     .toggler(self.state.show_maximize, Message::SetShowMaximize),
             );
 
-        let touchpad_section = settings::section()
+        let touchpad_section = subtract_section()
             .title("Touchpad (Pointer-First)")
             .add(
                 settings::item::builder("Natural Scrolling")
@@ -1130,7 +1219,7 @@ impl SubtractSettings {
             "No initial backup recorded yet"
         };
 
-        let status_section = settings::section()
+        let status_section = subtract_section()
             .title("Environment")
             .add(settings::item::builder("Active Palette").control(widget::text::body(mode_label)))
             .add(
@@ -1145,7 +1234,7 @@ impl SubtractSettings {
                     ),
             );
 
-        let mut helpers = settings::section().title("Subtract Helpers").add(
+        let mut helpers = subtract_section().title("Subtract Helpers").add(
             settings::item::builder("Re-apply Subtract Defaults")
                 .description("Runs subtract-apply to restore curated theme, glass, and layout defaults")
                 .control(if self.busy {
@@ -1181,7 +1270,7 @@ impl SubtractSettings {
             widget::button::destructive("Revert to Stock COSMIC").into()
         };
 
-        let recovery_section = settings::section().title("Recovery").add(
+        let recovery_section = subtract_section().title("Recovery").add(
             settings::item::builder("Restore Pre-Subtract COSMIC Config")
                 .description(
                     "Runs subtract-revert using your initial backup. Log out and back in for full refresh.",
@@ -1246,6 +1335,15 @@ async fn run_helper(bin_name: &str) -> Result<String, String> {
         };
         Err(err)
     }
+}
+
+fn subtract_section<'a>() -> settings::Section<'a, Message> {
+    // Symmetric generous vertical & horizontal padding inside every settings group card
+    settings::section::with_column(
+        widget::list_column()
+            .list_item_padding([18, 22])
+            .divider_padding(22),
+    )
 }
 
 fn traffic_dot(
