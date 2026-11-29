@@ -1,4 +1,4 @@
-.PHONY: build deb apply revert clean
+.PHONY: build deb apply revert settings settings-deb install-settings-user clean
 
 build:
 	python3 scripts/build_configs.py
@@ -12,5 +12,18 @@ apply: build
 revert:
 	bash bin/subtract-revert
 
+settings:
+	@if [ -f "$$HOME/.cargo/env" ]; then . "$$HOME/.cargo/env"; fi && cd settings && cargo build --release
+
+settings-deb: settings
+	bash scripts/build_settings_deb.sh
+
+install-settings-user: settings
+	install -Dm 0755 settings/target/release/subtract-settings "$$HOME/.local/bin/subtract-settings"
+	install -Dm 0644 settings/resources/com.subtract.Settings.desktop "$$HOME/.local/share/applications/com.subtract.Settings.desktop"
+	install -Dm 0644 settings/resources/icons/hicolor/scalable/apps/com.subtract.Settings.svg "$$HOME/.local/share/icons/hicolor/scalable/apps/com.subtract.Settings.svg"
+	sed -i "s|^Exec=subtract-settings|Exec=$$HOME/.local/bin/subtract-settings|" "$$HOME/.local/share/applications/com.subtract.Settings.desktop"
+	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$$HOME/.local/share/applications" || true
+
 clean:
-	rm -rf generated build dist preview.html
+	rm -rf generated build dist preview.html settings/target

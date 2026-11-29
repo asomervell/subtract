@@ -84,6 +84,21 @@ Running Pop!\_OS 26.04 ARM64 in **Parallels Desktop** on a Mac? Subtract detects
 
 ## Customizing & Developing
 
+### Subtract Settings (Native COSMIC App)
+
+Subtract ships with a native Rust/`libcosmic` companion app (**Subtract Settings**) for live-tuning Paper/Stone mode, frosted glass intensity, bar opacity, floating dock geometry, clock placement, smart auto-hide, pointer-first touchpad/window behavior, and safe apply/revert helpers.
+
+- Installed automatically by `install.sh` from GitHub Releases (`subtract-settings_<version>_<arch>.deb`).
+- Build & install locally from source (requires Rust + `pkg-config libxkbcommon-dev libwayland-dev`):
+
+```bash
+make settings               # Compile settings/target/release/subtract-settings
+make install-settings-user  # Install to ~/.local/bin + COSMIC Launcher
+make settings-deb           # Build dist/subtract-settings_<version>_<arch>.deb
+```
+
+### Theme & Config Pipeline
+
 Everything flows from [`palette.json`](palette.json):
 
 ```bash
@@ -98,11 +113,19 @@ Open `preview.html` in any browser after `make build` to inspect the Paper/Stone
 ### Repository structure
 
 ```text
-palette.json               Single source of truth for colors, typography, glass & ergonomics
-scripts/build_configs.py   Generates schema-exact COSMIC configs, theme bundles, layout & wallpapers
-scripts/build_deb.sh       Packages everything into a conflict-free Debian .deb
-bin/subtract-apply         Applies Subtract to the current user (with backup + Parallels polish)
-bin/subtract-revert        Restores the pre-Subtract backup and removes user overrides
-bin/subtract-hidpi         Locks Parallels virtual displays to 1:1 2x Retina on COSMIC login
-install.sh                 One-command installer for Pop!_OS
+palette.json                   Single source of truth for colors, typography, glass & ergonomics
+settings/                      Native libcosmic Subtract Settings companion app (Rust)
+scripts/build_configs.py       Generates schema-exact COSMIC configs, theme bundles, layout & wallpapers
+scripts/build_deb.sh           Packages theme/configs into subtract_<version>_all.deb
+scripts/build_settings_deb.sh  Packages Subtract Settings into subtract-settings_<version>_<arch>.deb
+bin/subtract-apply             Applies Subtract to the current user (with backup + Parallels polish)
+bin/subtract-revert            Restores the pre-Subtract backup and removes user overrides
+bin/subtract-hidpi             Locks Parallels virtual displays to 1:1 2x Retina on COSMIC login
+install.sh                     One-command installer for Pop!_OS (installs both .debs)
 ```
+
+---
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).

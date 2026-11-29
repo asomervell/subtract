@@ -1,7 +1,7 @@
 {
   "meta": {
     "package_name": "subtract",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "dark_theme_name": "Subtract Stone",
     "light_theme_name": "Subtract Paper",
     "layout_id": "subtract-glass",
@@ -17,8 +17,8 @@
     "mono_font": "JetBrains Mono"
   },
   "icons": {
-    "dark": "Adwaita",
-    "light": "Adwaita"
+    "dark": "MacTahoe-Glass-Dark",
+    "light": "MacTahoe-Glass-Light"
   },
   "frosted": {
     "strength": "High2",

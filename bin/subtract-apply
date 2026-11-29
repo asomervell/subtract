@@ -34,6 +34,19 @@ fi
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
+# Ensure MacTahoe + translucent monochromatic Glass variants are installed
+if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]]; then
+  if [[ -x "/usr/bin/subtract-icons-install" ]]; then
+    /usr/bin/subtract-icons-install --dest "$DATA_HOME/icons" || true
+  elif [[ -x "$SCRIPT_DIR/subtract-icons-install" ]]; then
+    "$SCRIPT_DIR/subtract-icons-install" --dest "$DATA_HOME/icons" || true
+  fi
+fi
+
+# Restart dock applets so freedesktop-icons refreshes its startup LazyLock theme cache
+pkill -x cosmic-app-list 2>/dev/null || true
+pkill -f '^cosmic-panel-button' 2>/dev/null || true
+
 # Clear stale COSMIC Store cache on ARM64 when amd64 catalog has been diverted
 if [[ "$(dpkg --print-architecture 2>/dev/null || true)" == "arm64" ]] && \
    [[ ! -e "/usr/share/app-info/yaml/pop_artful-extra_amd64.yml.gz" ]] && \

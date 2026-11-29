@@ -1,0 +1,29 @@
+[package]
+name = "subtract-settings"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Native COSMIC settings companion for the Subtract desktop experience"
+repository = "https://github.com/asomervell/subtract"
+
+[dependencies]
+tokio = { version = "1", features = ["process", "rt-multi-thread", "macros"] }
+
+[dependencies.libcosmic]
+git = "https://github.com/pop-os/libcosmic.git"
+default-features = false
+features = [
+    "about",
+    "dbus-config",
+    "multi-window",
+    "single-instance",
+    "tokio",
+    "wayland",
+    "wgpu",
+    "winit",
+]
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

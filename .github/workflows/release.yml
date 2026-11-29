@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   build-deb:
+    name: Build subtract (all)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -29,6 +30,7 @@ jobs:
           bash -n bin/subtract-revert
           bash -n bin/subtract-hidpi
           bash -n scripts/build_deb.sh
+          bash -n scripts/build_settings_deb.sh
           bash -n install.sh
 
       - name: Build Subtract configs and .deb
@@ -38,15 +40,74 @@ jobs:
           sh -n build/deb/*/DEBIAN/postrm
           dpkg-deb --info dist/subtract_*_all.deb
 
-      - name: Upload .deb workflow artifact
+      - name: Upload subtract .deb artifact
         uses: actions/upload-artifact@v4
         with:
-          name: subtract-deb
+          name: subtract-deb-all
           path: dist/subtract_*_all.deb
 
+  build-settings-deb:
+    name: Build subtract-settings (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            fakeroot \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: settings -> target
+
+      - name: Run unit tests & build subtract-settings .deb
+        run: |
+          (cd settings && cargo test)
+          make settings-deb
+          sh -n build/deb/subtract-settings_*/DEBIAN/postinst
+          dpkg-deb --info dist/subtract-settings_*_${{ matrix.arch }}.deb
+
+      - name: Upload subtract-settings .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: subtract-settings-deb-${{ matrix.arch }}
+          path: dist/subtract-settings_*_${{ matrix.arch }}.deb
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-deb, build-settings-deb]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all .deb artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-debs
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-debs/
+
       - name: Publish GitHub Release on version tag
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/subtract_*_all.deb
+          files: release-debs/*.deb
           generate_release_notes: true

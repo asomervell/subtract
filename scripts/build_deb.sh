@@ -15,6 +15,7 @@ mkdir -p \
   "$STAGE/DEBIAN" \
   "$STAGE/usr/share/${PKG_NAME}/cosmic" \
   "$STAGE/usr/share/backgrounds/${PKG_NAME}" \
+  "$STAGE/usr/share/icons" \
   "$STAGE/usr/share/cosmic" \
   "$STAGE/usr/share/cosmic-layouts/$LAYOUT_ID" \
   "$STAGE/usr/bin" \
@@ -28,6 +29,9 @@ cp -a "$ROOT/generated/cosmic/." "$STAGE/usr/share/${PKG_NAME}/cosmic/"
 
 # 1b. Bespoke Subtract cotton-paper & architectural-stone wallpapers
 cp -a "$ROOT/generated/wallpapers/." "$STAGE/usr/share/backgrounds/${PKG_NAME}/"
+
+# 1c. Translucent Liquid Glass icon themes (Light monochrome, Dark monochrome, Color)
+cp -a "$ROOT/generated/icons/." "$STAGE/usr/share/icons/"
 
 # 2. Native COSMIC Theme Bundles (Subtract Dark & Subtract Light)
 cp -a "$ROOT/generated/theme-bundles/." "$STAGE/usr/share/cosmic/"
@@ -48,6 +52,8 @@ chmod 0644 "$STAGE/etc/environment.d/90-${PKG_NAME}.conf"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-apply" "$STAGE/usr/bin/${PKG_NAME}-apply"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-revert" "$STAGE/usr/bin/${PKG_NAME}-revert"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-hidpi" "$STAGE/usr/bin/${PKG_NAME}-hidpi"
+install -m 0755 "$ROOT/bin/${PKG_NAME}-icons-install" "$STAGE/usr/bin/${PKG_NAME}-icons-install"
+install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 
 # 6b. Login autostart helper to keep Parallels Retina displays locked to 1:1 @ 200%
 cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-hidpi.desktop" <<EOF
@@ -72,6 +78,7 @@ Architecture: all
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
 Recommends: fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
+Suggests: subtract-settings
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC
  A calm, distraction-free, pointer-first aesthetic for Pop!_OS COSMIC:
  translucent frosted glass, ultra-clean Inter + JetBrains Mono typography,
@@ -95,6 +102,13 @@ if [ "$1" = "configure" ] && [ "$(dpkg --print-architecture)" = "arm64" ]; then
     dpkg-divert --package subtract --rename --divert "$AMD64_DIVERT" --add "$AMD64_APPSTREAM" >/dev/null
     echo "Subtract: hid amd64-only COSMIC Store catalog entries on ARM64."
   fi
+fi
+
+# Refresh icon caches for Subtract Glass icon themes
+if [ "$1" = "configure" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  for t in Subtract-Glass-Light Subtract-Glass-Dark Subtract-Glass-Color; do
+    [ -d "/usr/share/icons/$t" ] && gtk-update-icon-cache -f -q "/usr/share/icons/$t" 2>/dev/null || true
+  done
 fi
 
 echo "Subtract installed!"

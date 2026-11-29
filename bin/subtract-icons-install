@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Install vinceliuice/MacTahoe-icon-theme (+ COSMIC symlinks + Light & Dark
+# translucent monochromatic glass variants for the Subtract dock).
+#
+# Usage:
+#   subtract-icons-install [--dest DIR] [--source DIR]
+
+DEST_DIR=""
+SOURCE_DIR=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -d|--dest)
+      DEST_DIR="$2"
+      shift 2
+      ;;
+    -s|--source)
+      SOURCE_DIR="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: subtract-icons-install [--dest DIR] [--source DIR]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$DEST_DIR" ]]; then
+  if [[ "$EUID" -eq 0 ]]; then
+    DEST_DIR="/usr/share/icons"
+  else
+    DEST_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+  fi
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "/usr/share/subtract/mactahoe_glass.py" ]]; then
+  GLASS_SCRIPT="/usr/share/subtract/mactahoe_glass.py"
+elif [[ -f "$SCRIPT_DIR/../scripts/mactahoe_glass.py" ]]; then
+  GLASS_SCRIPT="$SCRIPT_DIR/../scripts/mactahoe_glass.py"
+else
+  echo "Error: Could not find mactahoe_glass.py." >&2
+  exit 1
+fi
+
+TMP_CLONE=""
+cleanup() {
+  if [[ -n "$TMP_CLONE" && -d "$TMP_CLONE" ]]; then
+    rm -rf "$TMP_CLONE"
+  fi
+}
+trap cleanup EXIT
+
+if [[ -z "$SOURCE_DIR" ]]; then
+  TMP_CLONE="$(mktemp -d)"
+  echo "==> Downloading MacTahoe-icon-theme (https://github.com/vinceliuice/MacTahoe-icon-theme)..."
+  if command -v git >/dev/null 2>&1; then
+    git clone --depth=1 --quiet https://github.com/vinceliuice/MacTahoe-icon-theme.git "$TMP_CLONE/MacTahoe-icon-theme"
+    SOURCE_DIR="$TMP_CLONE/MacTahoe-icon-theme"
+  else
+    curl -fsSL https://github.com/vinceliuice/MacTahoe-icon-theme/archive/refs/heads/main.tar.gz \
+      | tar -xz -C "$TMP_CLONE"
+    SOURCE_DIR="$(find "$TMP_CLONE" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+  fi
+fi
+
+mkdir -p "$DEST_DIR"
+
+echo "==> Installing MacTahoe icon theme (bold 2x HiDPI panel icons) to $DEST_DIR ..."
+bash "$SOURCE_DIR/install.sh" -d "$DEST_DIR" -n MacTahoe -b >/dev/null
+
+echo "==> Generating MacTahoe-Glass-Light & MacTahoe-Glass-Dark translucent monochromatic icons ..."
+python3 "$GLASS_SCRIPT" "$DEST_DIR"
+
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  for t in MacTahoe MacTahoe-light MacTahoe-dark MacTahoe-Glass-Light MacTahoe-Glass-Dark; do
+    [[ -d "$DEST_DIR/$t" ]] && gtk-update-icon-cache -f -q "$DEST_DIR/$t" 2>/dev/null || true
+  done
+fi
+
+# Refresh COSMIC dock applets if running as a desktop user
+if [[ "$EUID" -ne 0 ]]; then
+  pkill -x cosmic-app-list 2>/dev/null || true
+  pkill -f '^cosmic-panel-button' 2>/dev/null || true
+fi
+
+echo "Done! Installed MacTahoe, MacTahoe-light, MacTahoe-dark, MacTahoe-Glass-Light, and MacTahoe-Glass-Dark in $DEST_DIR."

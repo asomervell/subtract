@@ -17,6 +17,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+import build_icons
+
 ROOT = Path(__file__).resolve().parent.parent
 PALETTE_PATH = ROOT / "palette.json"
 GEN_DIR = ROOT / "generated"
@@ -24,6 +26,7 @@ COSMIC_DIR = GEN_DIR / "cosmic"
 BUNDLES_DIR = GEN_DIR / "theme-bundles"
 LAYOUT_DIR = GEN_DIR / "layout"
 WALLPAPERS_DIR = GEN_DIR / "wallpapers"
+ICONS_DIR = GEN_DIR / "icons"
 PREVIEW_PATH = ROOT / "preview.html"
 
 
@@ -739,14 +742,17 @@ SAMPLE_ICONS = [
 ]
 
 CANDIDATE_THEMES = [
+    ("MacTahoe-Glass-Light", "MacTahoe Light Glass — translucent monochromatic MacTahoe icons (default for Paper)"),
+    ("MacTahoe-Glass-Dark", "MacTahoe Dark Glass — translucent smoked monochromatic MacTahoe icons (default for Stone)"),
+    ("MacTahoe", "MacTahoe Color — full-color macOS Tahoe icons (vinceliuice/MacTahoe-icon-theme)"),
+    ("MacTahoe-dark", "MacTahoe Dark — full-color icons with dark panel glyphs"),
+    ("Subtract-Glass-Light", "Subtract Minimal Light Glass (built-in fallback)"),
+    ("Subtract-Glass-Dark", "Subtract Minimal Dark Glass (built-in fallback)"),
     ("Cosmic", "Pop!_OS Stock Default"),
     ("Adwaita", "GNOME Clean Minimal (installed)"),
     ("elementary", "elementary OS — soft macOS-inspired polish (apt: elementary-icon-theme)"),
     ("Papirus-Dark", "Papirus Dark — flat, clean, wide app coverage (apt: papirus-icon-theme)"),
     ("Papirus", "Papirus Light (apt: papirus-icon-theme)"),
-    ("breeze-dark", "KDE Breeze Dark (installed)"),
-    ("breeze", "KDE Breeze Light (installed)"),
-    ("Pop", "Legacy Pop Icons (installed)"),
 ]
 
 
@@ -789,9 +795,15 @@ def generate_preview_html(cfg: dict[str, Any], paper_wp: Path, stone_wp: Path) -
     paper_uri = "data:image/png;base64," + base64.b64encode(paper_wp.read_bytes()).decode("ascii")
     stone_uri = "data:image/png;base64," + base64.b64encode(stone_wp.read_bytes()).decode("ascii")
     icons_root = Path("/usr/share/icons")
+    user_icons_root = Path.home() / ".local" / "share" / "icons"
     theme_cards = []
     for theme_name, desc in CANDIDATE_THEMES:
-        tdir = icons_root / theme_name
+        if (user_icons_root / theme_name).is_dir():
+            tdir = user_icons_root / theme_name
+        elif (icons_root / theme_name).is_dir():
+            tdir = icons_root / theme_name
+        else:
+            tdir = ICONS_DIR / theme_name
         if tdir.is_dir():
             cells = []
             for label, candidates in SAMPLE_ICONS:
@@ -1384,12 +1396,16 @@ def main() -> None:
         grain_amp=2,
     )
 
+    # 7b. Generate Subtract Glass Light / Dark / Color icon themes
+    build_icons.generate_all_icon_themes(ICONS_DIR)
+
     # 8. Interactive visual preview
     generate_preview_html(cfg, paper_wp, stone_wp)
     print(f"Generated Subtract COSMIC configs in {COSMIC_DIR}")
     print(f"Generated Subtract Theme Bundles in {BUNDLES_DIR}")
     print(f"Generated Subtract Layout preset in {layout_root}")
     print(f"Generated Subtract Wallpapers in {WALLPAPERS_DIR}")
+    print(f"Generated Subtract Glass Icon Themes in {ICONS_DIR}")
     print(f"Generated interactive preview at {PREVIEW_PATH}")
 
 

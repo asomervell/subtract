@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCFCFA"/>
+      <stop offset="100%" stop-color="#E5E4DE"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#181817" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#292826" stop-opacity="0.86"/>
+    </linearGradient>
+  </defs>
+  <!-- Paper architectural base -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)" stroke="#D6D4CC" stroke-width="2"/>
+  <!-- Upper frosted glass card -->
+  <rect x="24" y="28" width="56" height="56" rx="14" fill="url(#glass)"/>
+  <!-- Overlapping translucent subtracted card -->
+  <rect x="48" y="44" width="56" height="56" rx="14" fill="#F7F6F2" fill-opacity="0.72" stroke="#181817" stroke-opacity="0.22" stroke-width="2"/>
+  <!-- Minimal subtract bar -->
+  <rect x="62" y="69" width="28" height="6" rx="3" fill="#181817"/>
+</svg>

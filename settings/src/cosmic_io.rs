@@ -1,0 +1,1123 @@
+use std::collections::BTreeSet;
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const CLOCK_APPLET: &str = "com.system76.CosmicAppletTime";
+
+const DEFAULT_LEFT_WING: &[&str] = &["com.system76.CosmicPanelWorkspacesButton"];
+const DEFAULT_RIGHT_WING: &[&str] = &[
+    "com.system76.CosmicAppletStatusArea",
+    "com.system76.CosmicAppletAudio",
+    "com.system76.CosmicAppletBluetooth",
+    "com.system76.CosmicAppletNetwork",
+    "com.system76.CosmicAppletBattery",
+    "com.system76.CosmicAppletNotifications",
+    "com.system76.CosmicAppletPower",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrostedStrength {
+    ExtremelyLow,
+    Low,
+    Medium,
+    High,
+    High2,
+    VeryHigh,
+    ExtremelyHigh2,
+}
+
+impl FrostedStrength {
+    pub const ALL: &'static [Self] = &[
+        Self::ExtremelyLow,
+        Self::Low,
+        Self::Medium,
+        Self::High,
+        Self::High2,
+        Self::VeryHigh,
+        Self::ExtremelyHigh2,
+    ];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::ExtremelyLow => "ExtremelyLow",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::High2 => "High2",
+            Self::VeryHigh => "VeryHigh",
+            Self::ExtremelyHigh2 => "ExtremelyHigh2",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ExtremelyLow => "Subtle",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::High2 => "High 2 (Subtract)",
+            Self::VeryHigh => "Very High",
+            Self::ExtremelyHigh2 => "Maximum",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "ExtremelyLow" | "ExtremelyLow2" | "VeryLow" | "VeryLow2" => Self::ExtremelyLow,
+            "Low" | "Low2" => Self::Low,
+            "Medium" | "Medium2" => Self::Medium,
+            "High" => Self::High,
+            "High2" => Self::High2,
+            "VeryHigh" | "VeryHigh2" => Self::VeryHigh,
+            "ExtremelyHigh" | "ExtremelyHigh2" => Self::ExtremelyHigh2,
+            _ => Self::High2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CornerStyle {
+    Crisp,
+    Subtract,
+    Soft,
+}
+
+impl CornerStyle {
+    pub const ALL: &'static [Self] = &[Self::Crisp, Self::Subtract, Self::Soft];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crisp => "Crisp (6px)",
+            Self::Subtract => "Subtract (10.5px)",
+            Self::Soft => "Soft (16px)",
+        }
+    }
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::Crisp => {
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (2.0, 2.0, 2.0, 2.0),\n    radius_s: (4.0, 4.0, 4.0, 4.0),\n    radius_m: (6.0, 6.0, 6.0, 6.0),\n    radius_l: (10.0, 10.0, 10.0, 10.0),\n    radius_xl: (14.0, 14.0, 14.0, 14.0),\n)"
+            }
+            Self::Subtract => {
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (4.0, 4.0, 4.0, 4.0),\n    radius_s: (7.0, 7.0, 7.0, 7.0),\n    radius_m: (10.5, 10.5, 10.5, 10.5),\n    radius_l: (14.0, 14.0, 14.0, 14.0),\n    radius_xl: (20.0, 20.0, 20.0, 20.0),\n)"
+            }
+            Self::Soft => {
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (10.0, 10.0, 10.0, 10.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (20.0, 20.0, 20.0, 20.0),\n    radius_xl: (28.0, 28.0, 28.0, 28.0),\n)"
+            }
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        if let Some(m_idx) = s.find("radius_m:") {
+            let rest = &s[m_idx + "radius_m:".len()..];
+            if let Some(open) = rest.find('(') {
+                let after = &rest[open + 1..];
+                let num_str: String = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                if let Ok(v) = num_str.parse::<f32>() {
+                    if v < 8.0 {
+                        return Self::Crisp;
+                    } else if v > 13.0 {
+                        return Self::Soft;
+                    }
+                }
+            }
+        }
+        Self::Subtract
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelSize {
+    XS,
+    S,
+    M,
+    L,
+}
+
+impl PanelSize {
+    pub const ALL: &'static [Self] = &[Self::XS, Self::S, Self::M, Self::L];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::XS => "XS",
+            Self::S => "S",
+            Self::M => "M",
+            Self::L => "L",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::XS => "Extra Small (XS)",
+            Self::S => "Small (S)",
+            Self::M => "Medium (M)",
+            Self::L => "Large (L)",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "XS" => Self::XS,
+            "S" => Self::S,
+            "M" => Self::M,
+            "L" | "XL" => Self::L,
+            _ => Self::XS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoHideMode {
+    Never,
+    OnOverlap,
+    Always,
+}
+
+impl AutoHideMode {
+    pub const ALL: &'static [Self] = &[Self::Never, Self::OnOverlap, Self::Always];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::Never => "Never",
+            Self::OnOverlap => "OnOverlap",
+            Self::Always => "Always",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Never => "Always visible",
+            Self::OnOverlap => "Smart hide on overlap",
+            Self::Always => "Always auto-hide",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "OnOverlap" => Self::OnOverlap,
+            "Always" => Self::Always,
+            _ => Self::Never,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockPosition {
+    Center,
+    Right,
+}
+
+impl ClockPosition {
+    pub const ALL: &'static [Self] = &[Self::Center, Self::Right];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Center => "Center (COSMIC)",
+            Self::Right => "Right (macOS)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DensityOption {
+    Compact,
+    Standard,
+    Spacious,
+}
+
+impl DensityOption {
+    pub const ALL: &'static [Self] = &[Self::Compact, Self::Standard, Self::Spacious];
+
+    pub fn as_ron(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Spacious => "Spacious",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Standard => "Standard",
+            Self::Spacious => "Spacious",
+        }
+    }
+
+    pub fn from_ron(s: &str) -> Self {
+        match s.trim() {
+            "Compact" => Self::Compact,
+            "Spacious" => Self::Spacious,
+            _ => Self::Standard,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SubtractState {
+    // Appearance
+    pub is_dark: bool,
+    pub auto_switch: bool,
+    pub icon_theme: String,
+    pub available_icon_themes: Vec<String>,
+    pub corner_style: CornerStyle,
+    pub sync_subtract_wallpaper: bool,
+
+    // Glass & Surfaces
+    pub frosted_strength: FrostedStrength,
+    pub frosted_windows: bool,
+    pub frosted_panel: bool,
+    pub frosted_applets: bool,
+    pub frosted_system_interface: bool,
+    pub frosted_maximized_apps: bool,
+    pub panel_opacity: f32,
+    pub dock_opacity: f32,
+
+    // Panel & Dock
+    pub panel_size: PanelSize,
+    pub clock_position: ClockPosition,
+    pub panel_autohide: AutoHideMode,
+    pub dock_size: PanelSize,
+    pub dock_floating: bool,
+    pub dock_margin: u32,
+    pub dock_radius: u32,
+    pub dock_autohide: AutoHideMode,
+
+    // Windows & Pointer
+    pub autotile: bool,
+    pub active_hint: bool,
+    pub focus_follows_cursor: bool,
+    pub header_size: DensityOption,
+    pub interface_density: DensityOption,
+    pub show_minimize: bool,
+    pub show_maximize: bool,
+    pub apply_theme_global: bool,
+    pub natural_scroll: bool,
+    pub tap_to_click: bool,
+    pub clickfinger: bool,
+
+    // Environment info
+    pub has_backup: bool,
+    pub is_parallels: bool,
+}
+
+pub fn config_root() -> PathBuf {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg).join("cosmic");
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home).join(".config").join("cosmic")
+}
+
+pub fn backup_root() -> PathBuf {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg)
+            .join("subtract-backups")
+            .join("initial");
+    }
+    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
+    PathBuf::from(home)
+        .join(".config")
+        .join("subtract-backups")
+        .join("initial")
+}
+
+pub fn detect_parallels() -> bool {
+    for path in [
+        "/sys/class/dmi/id/sys_vendor",
+        "/sys/class/dmi/id/product_name",
+    ] {
+        if let Ok(text) = fs::read_to_string(path)
+            && text.to_ascii_lowercase().contains("parallels")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn discover_icon_themes() -> Vec<String> {
+    let preferred = [
+        "Subtract-Glass-Light",
+        "Subtract-Glass-Dark",
+        "Subtract-Glass-Color",
+        "Adwaita",
+        "elementary",
+        "Papirus",
+        "Papirus-Dark",
+        "Cosmic",
+        "breeze",
+        "breeze-dark",
+        "Pop",
+    ];
+    let mut found = BTreeSet::new();
+    let mut dirs = vec![PathBuf::from("/usr/share/icons")];
+    if let Ok(home) = env::var("HOME") {
+        dirs.push(PathBuf::from(&home).join(".local/share/icons"));
+        dirs.push(PathBuf::from(home).join(".icons"));
+    }
+
+    for dir in dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() && path.join("index.theme").is_file() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        if matches!(
+                            name,
+                            "default" | "hicolor" | "locolor" | "HighContrast" | "LoginIcons"
+                        ) {
+                            continue;
+                        }
+                        if let Ok(index) = fs::read_to_string(path.join("index.theme"))
+                            && index.contains("Directories=")
+                        {
+                            found.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut ordered = Vec::new();
+    for p in preferred {
+        if found.remove(p) {
+            ordered.push(p.to_string());
+        }
+    }
+    ordered.extend(found);
+    if ordered.is_empty() {
+        ordered.push("Adwaita".to_string());
+    }
+    ordered
+}
+
+fn read_ron_key(root: &Path, component: &str, version: &str, key: &str) -> Option<String> {
+    let path = root.join(component).join(version).join(key);
+    fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+}
+
+pub fn write_ron_key(
+    root: &Path,
+    component: &str,
+    version: &str,
+    key: &str,
+    value: &str,
+) -> io::Result<()> {
+    let dir = root.join(component).join(version);
+    fs::create_dir_all(&dir)?;
+    let target = dir.join(key);
+    let tmp = dir.join(format!(".{key}.subtract.tmp"));
+    let content = if value.ends_with('\n') {
+        value.to_string()
+    } else {
+        format!("{value}\n")
+    };
+    fs::write(&tmp, content)?;
+    fs::rename(tmp, target)
+}
+
+fn parse_bool(s: Option<String>, default: bool) -> bool {
+    match s.as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => default,
+    }
+}
+
+fn parse_f32(s: Option<String>, default: f32) -> f32 {
+    s.and_then(|v| v.parse::<f32>().ok()).unwrap_or(default)
+}
+
+fn parse_u32(s: Option<String>, default: u32) -> u32 {
+    s.and_then(|v| v.parse::<u32>().ok()).unwrap_or(default)
+}
+
+fn parse_opt_u32(s: Option<String>, default: u32) -> u32 {
+    match s.as_deref() {
+        Some(v) if v.starts_with("Some(") && v.ends_with(')') => v[5..v.len() - 1]
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(default),
+        Some("None") => 0,
+        _ => default,
+    }
+}
+
+fn unquote(s: Option<String>, default: &str) -> String {
+    match s {
+        Some(v) => v.trim().trim_matches('"').to_string(),
+        None => default.to_string(),
+    }
+}
+
+fn extract_quoted_strings(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            let mut item = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(esc) = chars.next() {
+                        item.push(esc);
+                    }
+                } else if ch == '"' {
+                    break;
+                } else {
+                    item.push(ch);
+                }
+            }
+            out.push(item);
+        }
+    }
+    out
+}
+
+fn parse_plugin_list(ron: Option<&str>) -> Vec<String> {
+    match ron.map(str::trim) {
+        Some(s) if !s.is_empty() && s != "None" => extract_quoted_strings(s),
+        _ => Vec::new(),
+    }
+}
+
+fn parse_plugin_wings(ron: Option<&str>) -> (Vec<String>, Vec<String>) {
+    if let Some(raw) = ron.map(str::trim)
+        && !raw.is_empty()
+        && raw != "None"
+    {
+        // Expects `Some(([...], [...]))` — split on the first `]`
+        if let Some(first_open) = raw.find('[')
+            && let Some(first_close_rel) = raw[first_open..].find(']')
+        {
+            let first_close = first_open + first_close_rel;
+            let left_slice = &raw[first_open..=first_close];
+            let right_slice = &raw[first_close + 1..];
+            return (
+                extract_quoted_strings(left_slice),
+                extract_quoted_strings(right_slice),
+            );
+        }
+    }
+    (
+        DEFAULT_LEFT_WING.iter().map(|s| (*s).to_string()).collect(),
+        DEFAULT_RIGHT_WING
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+    )
+}
+
+fn format_ron_str_list(items: &[String]) -> String {
+    let joined = items
+        .iter()
+        .map(|s| format!("\"{s}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("[{joined}]")
+}
+
+/// Move `com.system76.CosmicAppletTime` between center and right wing while preserving
+/// every other custom applet the user may have added in COSMIC Settings.
+pub fn reposition_clock_plugins(
+    existing_center: Option<&str>,
+    existing_wings: Option<&str>,
+    target: ClockPosition,
+) -> (String, String) {
+    let mut center = parse_plugin_list(existing_center);
+    let (mut left, mut right) = parse_plugin_wings(existing_wings);
+
+    center.retain(|p| p != CLOCK_APPLET);
+    left.retain(|p| p != CLOCK_APPLET);
+    right.retain(|p| p != CLOCK_APPLET);
+
+    match target {
+        ClockPosition::Center => {
+            center.insert(0, CLOCK_APPLET.to_string());
+        }
+        ClockPosition::Right => {
+            // Place naturally just before Notifications or Power (macOS-style right side)
+            let insert_idx = right
+                .iter()
+                .position(|p| {
+                    p == "com.system76.CosmicAppletNotifications"
+                        || p == "com.system76.CosmicAppletPower"
+                })
+                .unwrap_or(right.len());
+            right.insert(insert_idx, CLOCK_APPLET.to_string());
+        }
+    }
+
+    let center_ron = if center.is_empty() {
+        "None".to_string()
+    } else {
+        format!("Some({})", format_ron_str_list(&center))
+    };
+
+    let wings_ron = format!(
+        "Some(({}, {}))",
+        format_ron_str_list(&left),
+        format_ron_str_list(&right)
+    );
+
+    (center_ron, wings_ron)
+}
+
+pub fn parse_touchpad_flags(ron: &str) -> (bool, bool, bool) {
+    let natural_scroll = !(ron.contains("natural_scroll:Some(false)")
+        || ron.contains("natural_scroll: Some(false)"));
+    let clickfinger = !ron.contains("ButtonAreas");
+    let tap_to_click = if let Some(idx) = ron.find("tap_config:") {
+        let rest = &ron[idx..];
+        !(rest.contains("enabled:false") || rest.contains("enabled: false"))
+    } else {
+        true
+    };
+    (natural_scroll, tap_to_click, clickfinger)
+}
+
+pub fn format_touchpad_ron(natural_scroll: bool, tap_to_click: bool, clickfinger: bool) -> String {
+    let click_m = if clickfinger {
+        "Some(Clickfinger)"
+    } else {
+        "Some(ButtonAreas)"
+    };
+    let nat_s = if natural_scroll {
+        "Some(true)"
+    } else {
+        "Some(false)"
+    };
+    let tap_e = if tap_to_click { "true" } else { "false" };
+    format!(
+        "(state:Enabled,click_method:{click_m},scroll_config:Some((method:Some(TwoFinger),natural_scroll:{nat_s},scroll_button:None,scroll_factor:None)),tap_config:Some((enabled:{tap_e},button_map:Some(LeftRightMiddle),drag:true,drag_lock:false)))"
+    )
+}
+
+pub fn format_wallpaper_ron(path: &str) -> String {
+    format!(
+        "(\n    output: \"all\",\n    source: Path(\"{path}\"),\n    filter_by_theme: false,\n    rotation_frequency: 3600,\n    transition_duration: 500,\n    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)"
+    )
+}
+
+impl SubtractState {
+    pub fn load() -> Self {
+        Self::load_from(&config_root())
+    }
+
+    pub fn load_from(root: &Path) -> Self {
+        let is_dark = parse_bool(
+            read_ron_key(root, "com.system76.CosmicTheme.Mode", "v1", "is_dark"),
+            false,
+        );
+        let auto_switch = parse_bool(
+            read_ron_key(root, "com.system76.CosmicTheme.Mode", "v1", "auto_switch"),
+            false,
+        );
+
+        let theme_comp = if is_dark {
+            "com.system76.CosmicTheme.Dark"
+        } else {
+            "com.system76.CosmicTheme.Light"
+        };
+
+        let mut available_icon_themes = discover_icon_themes();
+        let icon_theme = unquote(
+            read_ron_key(root, theme_comp, "v2", "icon_theme"),
+            "Adwaita",
+        );
+        if !available_icon_themes.contains(&icon_theme) {
+            available_icon_themes.insert(0, icon_theme.clone());
+        }
+
+        let corner_style = read_ron_key(root, theme_comp, "v2", "corner_radii")
+            .map(|s| CornerStyle::from_ron(&s))
+            .unwrap_or(CornerStyle::Subtract);
+
+        let bg_ron = read_ron_key(root, "com.system76.CosmicBackground", "v1", "all")
+            .unwrap_or_default();
+        let sync_subtract_wallpaper = bg_ron.is_empty() || bg_ron.contains("/backgrounds/subtract/");
+
+        let frosted_strength = read_ron_key(root, theme_comp, "v2", "frosted")
+            .map(|s| FrostedStrength::from_ron(&s))
+            .unwrap_or(FrostedStrength::High2);
+        let frosted_windows = parse_bool(
+            read_ron_key(root, theme_comp, "v2", "frosted_windows"),
+            true,
+        );
+        let frosted_panel = parse_bool(
+            read_ron_key(root, theme_comp, "v2", "frosted_panel"),
+            true,
+        );
+        let frosted_applets = parse_bool(
+            read_ron_key(root, theme_comp, "v2", "frosted_applets"),
+            true,
+        );
+        let frosted_system_interface = parse_bool(
+            read_ron_key(root, theme_comp, "v2", "frosted_system_interface"),
+            true,
+        );
+        let frosted_maximized_apps = parse_bool(
+            read_ron_key(root, theme_comp, "v2", "frosted_maximized_apps"),
+            false,
+        );
+
+        let panel_opacity = parse_f32(
+            read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "opacity"),
+            0.74,
+        )
+        .clamp(0.40, 1.0);
+        let dock_opacity = parse_f32(
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "opacity"),
+            0.72,
+        )
+        .clamp(0.40, 1.0);
+
+        let panel_size = read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "size")
+            .map(|s| PanelSize::from_ron(&s))
+            .unwrap_or(PanelSize::XS);
+        let plugins_center =
+            read_ron_key(root, "com.system76.CosmicPanel.Panel", "v1", "plugins_center")
+                .unwrap_or_default();
+        let clock_position = if plugins_center.contains(CLOCK_APPLET) {
+            ClockPosition::Center
+        } else {
+            ClockPosition::Right
+        };
+        let panel_autohide = read_ron_key(
+            root,
+            "com.system76.CosmicPanel.Panel",
+            "v1",
+            "autohide",
+        )
+        .map(|s| AutoHideMode::from_ron(&s))
+        .unwrap_or(AutoHideMode::Never);
+
+        let dock_size = read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "size")
+            .map(|s| PanelSize::from_ron(&s))
+            .unwrap_or(PanelSize::S);
+        let dock_floating = parse_bool(
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "anchor_gap"),
+            true,
+        );
+        let raw_margin = parse_u32(
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "margin"),
+            6,
+        )
+        .min(20);
+        let raw_radius = parse_opt_u32(
+            read_ron_key(
+                root,
+                "com.system76.CosmicPanel.Dock",
+                "v1",
+                "border_radius_override",
+            ),
+            14,
+        )
+        .min(28);
+        // Keep Subtract's floating defaults ready if currently docked edge-to-edge
+        let dock_margin = if !dock_floating && raw_margin == 0 {
+            6
+        } else {
+            raw_margin
+        };
+        let dock_radius = if !dock_floating && raw_radius == 0 {
+            14
+        } else {
+            raw_radius
+        };
+        let dock_autohide =
+            read_ron_key(root, "com.system76.CosmicPanel.Dock", "v1", "autohide")
+                .map(|s| AutoHideMode::from_ron(&s))
+                .unwrap_or(AutoHideMode::Never);
+
+        let autotile = parse_bool(
+            read_ron_key(root, "com.system76.CosmicComp", "v1", "autotile"),
+            false,
+        );
+        let active_hint = parse_bool(
+            read_ron_key(root, "com.system76.CosmicComp", "v1", "active_hint"),
+            false,
+        );
+        let focus_follows_cursor = parse_bool(
+            read_ron_key(root, "com.system76.CosmicComp", "v1", "focus_follows_cursor"),
+            false,
+        );
+        let (natural_scroll, tap_to_click, clickfinger) =
+            read_ron_key(root, "com.system76.CosmicComp", "v1", "input_touchpad")
+                .map(|s| parse_touchpad_flags(&s))
+                .unwrap_or((true, true, true));
+
+        let header_size = read_ron_key(root, "com.system76.CosmicTk", "v1", "header_size")
+            .map(|s| DensityOption::from_ron(&s))
+            .unwrap_or(DensityOption::Compact);
+        let interface_density =
+            read_ron_key(root, "com.system76.CosmicTk", "v1", "interface_density")
+                .map(|s| DensityOption::from_ron(&s))
+                .unwrap_or(DensityOption::Standard);
+        let show_minimize = parse_bool(
+            read_ron_key(root, "com.system76.CosmicTk", "v1", "show_minimize"),
+            true,
+        );
+        let show_maximize = parse_bool(
+            read_ron_key(root, "com.system76.CosmicTk", "v1", "show_maximize"),
+            true,
+        );
+        let apply_theme_global = parse_bool(
+            read_ron_key(root, "com.system76.CosmicTk", "v1", "apply_theme_global"),
+            true,
+        );
+
+        Self {
+            is_dark,
+            auto_switch,
+            icon_theme,
+            available_icon_themes,
+            corner_style,
+            sync_subtract_wallpaper,
+            frosted_strength,
+            frosted_windows,
+            frosted_panel,
+            frosted_applets,
+            frosted_system_interface,
+            frosted_maximized_apps,
+            panel_opacity,
+            dock_opacity,
+            panel_size,
+            clock_position,
+            panel_autohide,
+            dock_size,
+            dock_floating,
+            dock_margin,
+            dock_radius,
+            dock_autohide,
+            autotile,
+            active_hint,
+            focus_follows_cursor,
+            header_size,
+            interface_density,
+            show_minimize,
+            show_maximize,
+            apply_theme_global,
+            natural_scroll,
+            tap_to_click,
+            clickfinger,
+            has_backup: backup_root().is_dir(),
+            is_parallels: detect_parallels(),
+        }
+    }
+
+    fn write_both_themes(&self, key: &str, val: &str) -> io::Result<()> {
+        let root = config_root();
+        for comp in [
+            "com.system76.CosmicTheme.Light",
+            "com.system76.CosmicTheme.Light.Builder",
+            "com.system76.CosmicTheme.Dark",
+            "com.system76.CosmicTheme.Dark.Builder",
+        ] {
+            write_ron_key(&root, comp, "v2", key, val)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_mode(&self) -> io::Result<()> {
+        let root = config_root();
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTheme.Mode",
+            "v1",
+            "is_dark",
+            if self.is_dark { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTheme.Mode",
+            "v1",
+            "auto_switch",
+            if self.auto_switch { "true" } else { "false" },
+        )?;
+        if self.sync_subtract_wallpaper {
+            let light_wp = "/usr/share/backgrounds/subtract/subtract-paper.png";
+            let dark_wp = "/usr/share/backgrounds/subtract/subtract-stone.png";
+            if Path::new(light_wp).is_file() {
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Light",
+                    "v1",
+                    "all",
+                    &format_wallpaper_ron(light_wp),
+                )?;
+            }
+            if Path::new(dark_wp).is_file() {
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground.Dark",
+                    "v1",
+                    "all",
+                    &format_wallpaper_ron(dark_wp),
+                )?;
+            }
+            let active_wp = if self.is_dark { dark_wp } else { light_wp };
+            if Path::new(active_wp).is_file() {
+                write_ron_key(
+                    &root,
+                    "com.system76.CosmicBackground",
+                    "v1",
+                    "all",
+                    &format_wallpaper_ron(active_wp),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save_icon_theme(&self) -> io::Result<()> {
+        let root = config_root();
+        let val = format!("\"{}\"", self.icon_theme);
+        if self.icon_theme == "Subtract-Glass-Light" || self.icon_theme == "Subtract-Glass-Dark" {
+            // Apply chosen monochrome glass variant to the active mode without clobbering the opposite mode's paired variant
+            let (t, b) = if self.is_dark {
+                (
+                    "com.system76.CosmicTheme.Dark",
+                    "com.system76.CosmicTheme.Dark.Builder",
+                )
+            } else {
+                (
+                    "com.system76.CosmicTheme.Light",
+                    "com.system76.CosmicTheme.Light.Builder",
+                )
+            };
+            write_ron_key(&root, t, "v2", "icon_theme", &val)?;
+            write_ron_key(&root, b, "v2", "icon_theme", &val)
+        } else {
+            self.write_both_themes("icon_theme", &val)
+        }
+    }
+
+    pub fn save_corner_style(&self) -> io::Result<()> {
+        self.write_both_themes("corner_radii", self.corner_style.as_ron())
+    }
+
+    pub fn save_frosted(&self) -> io::Result<()> {
+        self.write_both_themes("frosted", self.frosted_strength.as_ron())?;
+        self.write_both_themes(
+            "frosted_windows",
+            if self.frosted_windows { "true" } else { "false" },
+        )?;
+        self.write_both_themes(
+            "frosted_panel",
+            if self.frosted_panel { "true" } else { "false" },
+        )?;
+        self.write_both_themes(
+            "frosted_applets",
+            if self.frosted_applets { "true" } else { "false" },
+        )?;
+        self.write_both_themes(
+            "frosted_system_interface",
+            if self.frosted_system_interface {
+                "true"
+            } else {
+                "false"
+            },
+        )?;
+        self.write_both_themes(
+            "frosted_maximized_apps",
+            if self.frosted_maximized_apps {
+                "true"
+            } else {
+                "false"
+            },
+        )
+    }
+
+    pub fn save_panel_basic(&self) -> io::Result<()> {
+        let root = config_root();
+        let c = "com.system76.CosmicPanel.Panel";
+        write_ron_key(&root, c, "v1", "size", self.panel_size.as_ron())?;
+        write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.panel_opacity))?;
+        write_ron_key(&root, c, "v1", "autohide", self.panel_autohide.as_ron())
+    }
+
+    pub fn save_clock_position(&self) -> io::Result<()> {
+        let root = config_root();
+        let c = "com.system76.CosmicPanel.Panel";
+        let existing_center = read_ron_key(&root, c, "v1", "plugins_center");
+        let existing_wings = read_ron_key(&root, c, "v1", "plugins_wings");
+        let (center_ron, wings_ron) = reposition_clock_plugins(
+            existing_center.as_deref(),
+            existing_wings.as_deref(),
+            self.clock_position,
+        );
+        write_ron_key(&root, c, "v1", "plugins_center", &center_ron)?;
+        write_ron_key(&root, c, "v1", "plugins_wings", &wings_ron)
+    }
+
+    pub fn save_dock(&self) -> io::Result<()> {
+        let root = config_root();
+        let c = "com.system76.CosmicPanel.Dock";
+        write_ron_key(&root, c, "v1", "size", self.dock_size.as_ron())?;
+        write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.dock_opacity))?;
+        write_ron_key(
+            &root,
+            c,
+            "v1",
+            "anchor_gap",
+            if self.dock_floating { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            c,
+            "v1",
+            "expand_to_edges",
+            if self.dock_floating { "false" } else { "true" },
+        )?;
+        let margin = if self.dock_floating { self.dock_margin } else { 0 };
+        write_ron_key(&root, c, "v1", "margin", &margin.to_string())?;
+        let radius = if self.dock_floating && self.dock_radius > 0 {
+            format!("Some({})", self.dock_radius)
+        } else {
+            "None".to_string()
+        };
+        write_ron_key(&root, c, "v1", "border_radius_override", &radius)?;
+        write_ron_key(&root, c, "v1", "autohide", self.dock_autohide.as_ron())
+    }
+
+    pub fn save_windows_and_pointer(&self) -> io::Result<()> {
+        let root = config_root();
+        write_ron_key(
+            &root,
+            "com.system76.CosmicComp",
+            "v1",
+            "autotile",
+            if self.autotile { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicComp",
+            "v1",
+            "active_hint",
+            if self.active_hint { "true" } else { "false" },
+        )?;
+        self.write_both_themes("active_hint", if self.active_hint { "2" } else { "0" })?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicComp",
+            "v1",
+            "focus_follows_cursor",
+            if self.focus_follows_cursor { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicComp",
+            "v1",
+            "input_touchpad",
+            &format_touchpad_ron(self.natural_scroll, self.tap_to_click, self.clickfinger),
+        )?;
+
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTk",
+            "v1",
+            "header_size",
+            self.header_size.as_ron(),
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTk",
+            "v1",
+            "interface_density",
+            self.interface_density.as_ron(),
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTk",
+            "v1",
+            "show_minimize",
+            if self.show_minimize { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTk",
+            "v1",
+            "show_maximize",
+            if self.show_maximize { "true" } else { "false" },
+        )?;
+        write_ron_key(
+            &root,
+            "com.system76.CosmicTk",
+            "v1",
+            "apply_theme_global",
+            if self.apply_theme_global { "true" } else { "false" },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touchpad_roundtrip() {
+        let ron = format_touchpad_ron(true, true, true);
+        assert_eq!(parse_touchpad_flags(&ron), (true, true, true));
+
+        let ron2 = format_touchpad_ron(false, false, false);
+        assert_eq!(parse_touchpad_flags(&ron2), (false, false, false));
+
+        let ron3 = format_touchpad_ron(true, false, true);
+        assert_eq!(parse_touchpad_flags(&ron3), (true, false, true));
+    }
+
+    #[test]
+    fn corner_style_roundtrip() {
+        for style in CornerStyle::ALL {
+            assert_eq!(CornerStyle::from_ron(style.as_ron()), *style);
+        }
+    }
+
+    #[test]
+    fn frosted_roundtrip() {
+        for strength in FrostedStrength::ALL {
+            assert_eq!(FrostedStrength::from_ron(strength.as_ron()), *strength);
+        }
+    }
+
+    #[test]
+    fn autohide_roundtrip() {
+        for mode in AutoHideMode::ALL {
+            assert_eq!(AutoHideMode::from_ron(mode.as_ron()), *mode);
+        }
+    }
+
+    #[test]
+    fn clock_reposition_preserves_custom_applets() {
+        let center = r#"Some(["com.system76.CosmicAppletTime", "com.example.CustomCenter"])"#;
+        let wings = r#"Some((["com.system76.CosmicPanelWorkspacesButton", "com.example.LeftWidget"], ["com.system76.CosmicAppletAudio", "com.example.RightWidget", "com.system76.CosmicAppletNotifications", "com.system76.CosmicAppletPower"]))"#;
+
+        let (c_right, w_right) =
+            reposition_clock_plugins(Some(center), Some(wings), ClockPosition::Right);
+        assert!(c_right.contains("com.example.CustomCenter"));
+        assert!(!c_right.contains(CLOCK_APPLET));
+        assert!(w_right.contains("com.example.LeftWidget"));
+        assert!(w_right.contains("com.example.RightWidget"));
+        assert!(w_right.contains(CLOCK_APPLET));
+
+        // Moving back to center preserves all custom applets and removes clock from wings
+        let (c_back, w_back) =
+            reposition_clock_plugins(Some(&c_right), Some(&w_right), ClockPosition::Center);
+        assert!(c_back.contains(CLOCK_APPLET));
+        assert!(c_back.contains("com.example.CustomCenter"));
+        assert!(!w_back.contains(CLOCK_APPLET));
+        assert!(w_back.contains("com.example.LeftWidget"));
+        assert!(w_back.contains("com.example.RightWidget"));
+    }
+}
