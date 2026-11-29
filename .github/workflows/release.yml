@@ -29,6 +29,7 @@ jobs:
           bash -n bin/subtract-apply
           bash -n bin/subtract-revert
           bash -n bin/subtract-hidpi
+          bash -n bin/subtract-session-sync
           bash -n scripts/build_deb.sh
           bash -n scripts/build_settings_deb.sh
           bash -n install.sh

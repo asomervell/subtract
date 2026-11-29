@@ -103,6 +103,13 @@ if [[ "$SYSTEMD_RELOAD" -eq 1 ]] && command -v systemctl >/dev/null 2>&1; then
 fi
 pkill -USR2 -x ghostty 2>/dev/null || true
 
+# Stop and remove Subtract-managed login session sync helper
+pkill -f "subtract-session-sync" 2>/dev/null || true
+if [[ -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop" ]] && \
+   grep -q "^# Managed by subtract-apply$" "$CONFIG_HOME/autostart/subtract-session-sync.desktop"; then
+  rm -f "$CONFIG_HOME/autostart/subtract-session-sync.desktop"
+fi
+
 pkill -x cosmic-app-list 2>/dev/null || true
 pkill -f '^cosmic-panel-button' 2>/dev/null || true
 

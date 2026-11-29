@@ -56,22 +56,23 @@ chmod 0644 "$STAGE/etc/environment.d/90-${PKG_NAME}.conf"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-apply" "$STAGE/usr/bin/${PKG_NAME}-apply"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-revert" "$STAGE/usr/bin/${PKG_NAME}-revert"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-hidpi" "$STAGE/usr/bin/${PKG_NAME}-hidpi"
+install -m 0755 "$ROOT/bin/${PKG_NAME}-session-sync" "$STAGE/usr/bin/${PKG_NAME}-session-sync"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-icons-install" "$STAGE/usr/bin/${PKG_NAME}-icons-install"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-gtk-install" "$STAGE/usr/bin/${PKG_NAME}-gtk-install"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 
-# 6b. Login autostart helper to keep Parallels Retina displays locked to 1:1 @ 200%
-cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-hidpi.desktop" <<EOF
+# 6b. Login autostart helper to keep Parallels 2x Retina HiDPI and macOS traffic lights persisted across reboots
+cat > "$STAGE/etc/xdg/autostart/${PKG_NAME}-session-sync.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Subtract Parallels HiDPI Helper
-Comment=Automatically sets 1:1 2x Retina scale on Parallels virtual displays
-Exec=/usr/bin/${PKG_NAME}-hidpi --auto
+Name=Subtract Session Sync
+Comment=Keeps Parallels 2x Retina HiDPI and macOS left-side traffic lights synced on COSMIC login
+Exec=/usr/bin/${PKG_NAME}-session-sync
 OnlyShowIn=COSMIC;
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
-chmod 0644 "$STAGE/etc/xdg/autostart/${PKG_NAME}-hidpi.desktop"
+chmod 0644 "$STAGE/etc/xdg/autostart/${PKG_NAME}-session-sync.desktop"
 
 # 7. Debian package metadata
 cat > "$STAGE/DEBIAN/control" <<EOF

@@ -238,8 +238,33 @@ EOF
   fi
 fi
 
-# Apply 2x Retina HiDPI if running in Parallels
-if [[ -x "/usr/bin/subtract-hidpi" ]]; then
+# Install user-level session sync autostart (persists HiDPI + macOS traffic lights across reboots
+# even when installed from source without /etc/xdg/autostart)
+USER_AUTOSTART_DIR="$CONFIG_HOME/autostart"
+mkdir -p "$USER_AUTOSTART_DIR" "$USER_BIN_DIR"
+SESSION_SYNC_BIN=""
+if [[ -x "/usr/bin/subtract-session-sync" ]]; then
+  SESSION_SYNC_BIN="/usr/bin/subtract-session-sync"
+elif [[ -x "$SCRIPT_DIR/subtract-session-sync" ]]; then
+  install -m 0755 "$SCRIPT_DIR/subtract-session-sync" "$USER_BIN_DIR/subtract-session-sync"
+  [[ -x "$SCRIPT_DIR/subtract-hidpi" ]] && install -m 0755 "$SCRIPT_DIR/subtract-hidpi" "$USER_BIN_DIR/subtract-hidpi"
+  SESSION_SYNC_BIN="$USER_BIN_DIR/subtract-session-sync"
+fi
+
+if [[ -n "$SESSION_SYNC_BIN" ]]; then
+  cat > "$USER_AUTOSTART_DIR/subtract-session-sync.desktop" <<EOF
+# Managed by subtract-apply
+[Desktop Entry]
+Type=Application
+Name=Subtract Session Sync
+Comment=Keeps Parallels 2x Retina HiDPI and macOS left-side traffic lights synced on COSMIC login
+Exec=${SESSION_SYNC_BIN}
+OnlyShowIn=COSMIC;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+EOF
+  setsid -f "$SESSION_SYNC_BIN" </dev/null >/dev/null 2>&1 || true
+elif [[ -x "/usr/bin/subtract-hidpi" ]]; then
   /usr/bin/subtract-hidpi || true
 elif [[ -x "$SCRIPT_DIR/subtract-hidpi" ]]; then
   "$SCRIPT_DIR/subtract-hidpi" || true

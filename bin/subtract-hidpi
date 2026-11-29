@@ -11,6 +11,9 @@ if [[ "${1:-}" == "--auto" ]]; then
   AUTO_MODE=1
 fi
 
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+PREF_FILE="$CONFIG_HOME/subtract/preferred-mode"
+
 log() {
   if [[ "$AUTO_MODE" -eq 0 ]]; then
     echo "$@"
@@ -34,7 +37,7 @@ fi
 
 # Wait briefly for cosmic-comp Wayland output manager during early login autostart
 RANDR_OUT=""
-for _ in 1 2 3 4 5; do
+for _ in 1 2 3 4 5 6 7 8; do
   if RANDR_OUT="$(cosmic-randr list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')" && [[ -n "$RANDR_OUT" ]]; then
     break
   fi
@@ -69,6 +72,9 @@ CUR_SCALE="$(printf '%s\n' "$BLOCK" | awk '/^[[:space:]]+Scale:/ {print $2; exit
 CUR_MODE="$(printf '%s\n' "$BLOCK" | awk '/\(current\)/ {print $1; exit}')"
 PREF_MODE="$(printf '%s\n' "$BLOCK" | awk '/\(preferred\)/ {print $1; exit}')"
 
+# All available WxH modes in cosmic-randr list (deduplicated, preserving order)
+ALL_MODES="$(printf '%s\n' "$BLOCK" | awk '/^[[:space:]]+[0-9]+x[0-9]+[[:space:]]+@/ {print $1}' | awk '!seen[$0]++')"
+
 # Check kernel DRM top mode (Parallels updates this on window resize / fullscreen)
 DRM_TOP=""
 for mfile in /sys/class/drm/card*-"$OUTPUT"/modes; do
@@ -89,43 +95,85 @@ parse_dims() {
   fi
 }
 
-read -r PREF_W PREF_H <<<"$(parse_dims "${PREF_MODE:-}")"
-read -r DRM_W DRM_H <<<"$(parse_dims "${DRM_TOP:-}")"
-
 is_hidpi_dims() {
   local w="$1" h="$2"
   (( w >= 2400 || h >= 1500 ))
 }
 
-# Case 1: cosmic-randr sees a HiDPI preferred Retina mode -> lock to 1:1 @ 200%
-if is_hidpi_dims "$PREF_W" "$PREF_H"; then
-  if [[ "$CUR_MODE" == "$PREF_MODE" && "$CUR_SCALE" == "200%" ]]; then
-    log "subtract-hidpi: $OUTPUT is already at pixel-perfect 2x Retina ($PREF_MODE @ 200%)."
-  else
-    echo "subtract-hidpi: setting $OUTPUT to $PREF_MODE @ 200% (1:1 Retina)..."
-    cosmic-randr mode "$OUTPUT" "$PREF_W" "$PREF_H" --scale 2
-  fi
+has_mode() {
+  local needle="$1"
+  [[ -n "$needle" ]] && printf '%s\n' "$ALL_MODES" | grep -qx "$needle"
+}
 
-  if [[ -n "$DRM_TOP" && "$DRM_TOP" != "$PREF_MODE" ]] && is_hidpi_dims "$DRM_W" "$DRM_H"; then
-    log "subtract-hidpi: note — Parallels window resized to $DRM_TOP; log out and back in to snap to it automatically."
-  fi
+save_preferred_mode() {
+  local mode="$1"
+  mkdir -p "$(dirname "$PREF_FILE")"
+  printf '%s\n' "$mode" > "$PREF_FILE"
+}
+
+# If already running a HiDPI Retina mode at 200%, remember it and exit cleanly
+read -r CUR_W CUR_H <<<"$(parse_dims "${CUR_MODE:-}")"
+if is_hidpi_dims "$CUR_W" "$CUR_H" && [[ "$CUR_SCALE" == "200%" ]]; then
+  save_preferred_mode "$CUR_MODE"
+  log "subtract-hidpi: $OUTPUT is already at pixel-perfect 2x Retina ($CUR_MODE @ 200%)."
   exit 0
 fi
 
-# Case 2: Parallels DRM already has a Retina mode, but cosmic-comp hasn't refreshed its mode list yet
-if is_hidpi_dims "$DRM_W" "$DRM_H"; then
-  # If stuck on tiny 1024x768 @ 100%, apply a clean 2x fallback right now
-  if [[ "$CUR_SCALE" != "200%" ]] && printf '%s\n' "$BLOCK" | grep -q "2560x1600"; then
-    echo "subtract-hidpi: setting temporary 2560x1600 @ 200% on $OUTPUT..."
-    cosmic-randr mode "$OUTPUT" 2560 1600 --scale 2
+TARGET_MODE=""
+
+# Priority 1: cosmic-randr (preferred) mode if HiDPI
+read -r PREF_W PREF_H <<<"$(parse_dims "${PREF_MODE:-}")"
+if is_hidpi_dims "$PREF_W" "$PREF_H" && has_mode "$PREF_MODE"; then
+  TARGET_MODE="$PREF_MODE"
+fi
+
+# Priority 2: Parallels kernel DRM top mode if HiDPI and present in cosmic-randr
+if [[ -z "$TARGET_MODE" ]]; then
+  read -r DRM_W DRM_H <<<"$(parse_dims "${DRM_TOP:-}")"
+  if is_hidpi_dims "$DRM_W" "$DRM_H" && has_mode "$DRM_TOP"; then
+    TARGET_MODE="$DRM_TOP"
   fi
-  echo "subtract-hidpi: Parallels is advertising Retina mode $DRM_TOP, which COSMIC loads at login."
-  echo "  -> Keep your window/fullscreen size, log out and back in, and Subtract will lock $DRM_TOP @ 200% automatically."
+fi
+
+# Priority 3: Previously saved Retina mode in ~/.config/subtract/preferred-mode
+if [[ -z "$TARGET_MODE" && -f "$PREF_FILE" ]]; then
+  SAVED_MODE="$(tr -d '[:space:]' < "$PREF_FILE" 2>/dev/null || true)"
+  read -r SAVED_W SAVED_H <<<"$(parse_dims "${SAVED_MODE:-}")"
+  if is_hidpi_dims "$SAVED_W" "$SAVED_H" && has_mode "$SAVED_MODE"; then
+    TARGET_MODE="$SAVED_MODE"
+  fi
+fi
+
+# Priority 4: Known Apple Silicon / MacBook Pro Retina modes present in cosmic-randr
+# (Parallels cold-boots with 1024x768 marked as preferred even when 3456x2168 is available!)
+if [[ -z "$TARGET_MODE" ]]; then
+  for candidate in 3456x2168 3456x2234 3024x1964 3024x1890 2880x1800 2560x1600 3840x2160; do
+    if has_mode "$candidate"; then
+      TARGET_MODE="$candidate"
+      break
+    fi
+  done
+fi
+
+# Priority 5: Any HiDPI mode available in cosmic-randr
+if [[ -z "$TARGET_MODE" ]]; then
+  while IFS= read -r m; do
+    read -r mw mh <<<"$(parse_dims "$m")"
+    if is_hidpi_dims "$mw" "$mh"; then
+      TARGET_MODE="$m"
+      break
+    fi
+  done <<<"$ALL_MODES"
+fi
+
+if [[ -n "$TARGET_MODE" ]]; then
+  read -r TW TH <<<"$(parse_dims "$TARGET_MODE")"
+  echo "subtract-hidpi: setting $OUTPUT to ${TARGET_MODE} @ 200% (1:1 Retina)..."
+  cosmic-randr mode "$OUTPUT" "$TW" "$TH" --scale 2
+  save_preferred_mode "$TARGET_MODE"
   exit 0
 fi
 
-# Case 3: Parallels is still advertising a 1x Scaled resolution
-if [[ "$AUTO_MODE" -eq 0 ]]; then
-  echo "subtract-hidpi: $OUTPUT preferred mode is ${PREF_MODE:-unknown} (not Retina)."
-  echo "  -> In Parallels on macOS: VM Configure -> Hardware -> Graphics -> Resolution -> 'Best for Retina display', then restart the VM."
-fi
+log "subtract-hidpi: $OUTPUT is currently ${CUR_MODE:-unknown} @ ${CUR_SCALE:-unknown} (no Retina mode reported yet)."
+log "  Tip: In Parallels -> Hardware -> Graphics, select 'Best for Retina display', then re-run subtract-hidpi."
+exit 0

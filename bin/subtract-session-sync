@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Subtract COSMIC Login & Session Sync Helper
+#
+# Runs automatically at COSMIC login (via XDG autostart) to ensure settings that
+# COSMIC/Parallels reset at startup stick reliably across reboots:
+#   1. Locks Parallels Virtual-* displays back to 1:1 2x Retina HiDPI (subtract-hidpi --auto)
+#      both immediately and once more after Parallels Tools (prlcc) settles.
+#   2. Keeps GTK / Chrome / Ghostty / Electron macOS left-side traffic lights
+#      (org.gnome.desktop.wm.preferences button-layout = 'close,minimize,maximize:')
+#      in sync with Subtract Settings' window_controls_style, preventing
+#      cosmic-settings-daemon from silently resetting them back to the right side on login.
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+PID_FILE="$RUNTIME_DIR/subtract-session-sync.pid"
+STYLE_FILE="$CONFIG_HOME/cosmic/com.subtract.Settings/v1/window_controls_style"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Single-instance guard: replace any earlier instance cleanly
+if [[ -f "$PID_FILE" ]]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [[ -n "$OLD_PID" && "$OLD_PID" != "$$" ]] && kill -0 "$OLD_PID" 2>/dev/null; then
+    kill "$OLD_PID" 2>/dev/null || true
+    sleep 0.2
+  fi
+fi
+echo "$$" > "$PID_FILE"
+trap 'rm -f "$PID_FILE"' EXIT
+
+run_hidpi() {
+  if [[ -x "$HOME/.local/bin/subtract-hidpi" ]]; then
+    "$HOME/.local/bin/subtract-hidpi" --auto || true
+  elif [[ -x "/usr/bin/subtract-hidpi" ]]; then
+    /usr/bin/subtract-hidpi --auto || true
+  elif [[ -x "$SCRIPT_DIR/subtract-hidpi" ]]; then
+    "$SCRIPT_DIR/subtract-hidpi" --auto || true
+  fi
+}
+
+wants_left_traffic_lights() {
+  # Default matches Subtract Settings (TrafficLights on the left)
+  if [[ ! -f "$STYLE_FILE" ]]; then
+    return 0
+  fi
+  local val
+  val="$(tr -d '[:space:]' < "$STYLE_FILE" 2>/dev/null || true)"
+  case "$val" in
+    CosmicRight) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+sync_button_layout() {
+  command -v gsettings >/dev/null 2>&1 || return 0
+  if ! wants_left_traffic_lights; then
+    return 0
+  fi
+  local cur
+  cur="$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null || true)"
+  if [[ "$cur" != "'close,minimize,maximize:'" ]]; then
+    gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
+  fi
+}
+
+# 1. Immediate HiDPI + button-layout pass
+run_hidpi
+sync_button_layout
+
+# 2. Delayed passes to outlast cosmic-settings-daemon startup sync and Parallels prlcc
+(
+  sleep 1.5
+  sync_button_layout
+  sleep 2.0
+  run_hidpi
+  sync_button_layout
+) &
+
+# 3. Event-driven 0%-CPU monitor so cosmic-settings-daemon can never silently
+#    flip GTK/Chrome/Ghostty traffic lights back to the right side mid-session.
+if command -v gsettings >/dev/null 2>&1; then
+  while IFS= read -r _line; do
+    sync_button_layout
+  done < <(gsettings monitor org.gnome.desktop.wm.preferences button-layout 2>/dev/null)
+fi
