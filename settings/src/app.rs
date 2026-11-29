@@ -594,28 +594,13 @@ impl cosmic::Application for SubtractSettings {
             nav_col = nav_col.push(nav_btn);
         }
 
-        // Consistent 20px grid:
+        // Consistent spacing grid without a vertical divider:
         //   window edge -> 8px libcosmic border_padding + 12px = 20px -> nav pill
-        //   nav pill -> 20px -> 1px divider -> 20px -> settings content
+        //   nav pill -> 24px whitespace (12px + 12px) -> settings content
         let sidebar = widget::container(nav_col)
-            .width(Length::Fixed(220.0))
+            .width(Length::Fixed(212.0))
             .height(Length::Fill)
-            .padding([20, 20, 20, 12]);
-
-        let divider = widget::container(widget::space::vertical().width(Length::Fixed(1.0)))
-            .width(Length::Fixed(1.0))
-            .height(Length::Fill)
-            .class(cosmic::theme::Container::custom(|theme| {
-                let is_dark = theme.cosmic().is_dark;
-                widget::container::Style {
-                    background: Some(Background::Color(if is_dark {
-                        Color::from_rgba(1.0, 1.0, 1.0, 0.07)
-                    } else {
-                        Color::from_rgba(0.0, 0.0, 0.0, 0.07)
-                    })),
-                    ..Default::default()
-                }
-            }));
+            .padding([20, 12, 20, 12]);
 
         let mut col = widget::column::with_capacity(2).spacing(20);
         if let Some((msg, is_err)) = &self.status_message {
@@ -633,21 +618,19 @@ impl cosmic::Application for SubtractSettings {
         }
         col = col.push(page_content);
 
-        // Left-aligned inside scrollable pane so divider -> content is ALWAYS exactly 20px
         let content_inner = widget::container(col)
             .max_width(760.0)
             .width(Length::Fill)
-            .padding([20, 16, 24, 20]);
+            .padding([20, 16, 24, 12]);
 
         let content_pane = widget::scrollable(content_inner)
             .width(Length::Fill)
             .height(Length::Fill);
 
-        widget::row::with_capacity(3)
+        widget::row::with_capacity(2)
             .width(Length::Fill)
             .height(Length::Fill)
             .push(sidebar)
-            .push(divider)
             .push(content_pane)
             .into()
     }
