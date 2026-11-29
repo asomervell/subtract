@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Apply clean-cosmic configs to the current user's ~/.config/cosmic
+# Automatically backs up existing user config once before overwriting.
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+TARGET_DIR="$CONFIG_HOME/cosmic"
+BACKUP_ROOT="$CONFIG_HOME/clean-cosmic-backups"
+
+# Locate source configs (installed .deb location or local repo checkout)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -d "/usr/share/clean-cosmic/cosmic" ]]; then
+  SRC_DIR="/usr/share/clean-cosmic/cosmic"
+elif [[ -d "$SCRIPT_DIR/../generated/cosmic" ]]; then
+  SRC_DIR="$SCRIPT_DIR/../generated/cosmic"
+else
+  echo "Error: Could not find clean-cosmic configs. Run 'make build' first." >&2
+  exit 1
+fi
+
+mkdir -p "$TARGET_DIR" "$BACKUP_ROOT"
+
+if [[ ! -d "$BACKUP_ROOT/initial" ]]; then
+  echo "Backing up original COSMIC config to $BACKUP_ROOT/initial ..."
+  mkdir -p "$BACKUP_ROOT/initial"
+  if [[ -d "$TARGET_DIR" ]] && [[ -n "$(ls -A "$TARGET_DIR" 2>/dev/null || true)" ]]; then
+    cp -a "$TARGET_DIR/." "$BACKUP_ROOT/initial/"
+  fi
+fi
+
+echo "Applying clean-cosmic configs from $SRC_DIR -> $TARGET_DIR ..."
+cp -a "$SRC_DIR/." "$TARGET_DIR/"
+
+echo "Done! COSMIC watches config files live; if panels or window headers don't refresh immediately, log out and back in."

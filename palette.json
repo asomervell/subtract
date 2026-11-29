@@ -1,0 +1,142 @@
+{
+  "meta": {
+    "package_name": "clean-cosmic",
+    "version": "0.1.0",
+    "dark_theme_name": "Clean Dark",
+    "light_theme_name": "Clean Light",
+    "layout_id": "clean-minimal",
+    "layout_name": "Clean Minimal (Slim Top Bar + Floating Dock)"
+  },
+  "default_mode": {
+    "is_dark": true,
+    "auto_switch": false
+  },
+  "typography": {
+    "ui_font": "Inter",
+    "mono_font": "JetBrains Mono"
+  },
+  "icons": {
+    "dark": "Adwaita",
+    "light": "Adwaita"
+  },
+  "frosted": {
+    "strength": "High",
+    "windows": true,
+    "system_interface": true,
+    "panel": true,
+    "applets": true,
+    "maximized_apps": false,
+    "transparent_bg_alpha": "B8",
+    "transparent_component_alpha": "BD"
+  },
+  "geometry": {
+    "active_hint_px": 0,
+    "gaps": [0, 8],
+    "corner_radii": {
+      "radius_0": 0.0,
+      "radius_xs": 4.0,
+      "radius_s": 6.0,
+      "radius_m": 10.0,
+      "radius_l": 14.0,
+      "radius_xl": 18.0
+    },
+    "spacing": {
+      "space_none": 0,
+      "space_xxxs": 4,
+      "space_xxs": 8,
+      "space_xs": 12,
+      "space_s": 16,
+      "space_m": 24,
+      "space_l": 32,
+      "space_xl": 48,
+      "space_xxl": 64,
+      "space_xxxl": 128
+    }
+  },
+  "window_management": {
+    "autotile": false,
+    "active_hint": false,
+    "edge_snap_threshold": 16,
+    "header_size": "Compact",
+    "interface_density": "Standard",
+    "show_minimize": true,
+    "show_maximize": true,
+    "apply_theme_global": true
+  },
+  "panel": {
+    "size": "XS",
+    "opacity": 0.80,
+    "expand_to_edges": true,
+    "anchor_gap": false,
+    "margin": 0,
+    "spacing": 4,
+    "padding_override": 2,
+    "border_radius_override": null,
+    "autohide": "Never",
+    "plugins_left": [
+      "com.system76.CosmicPanelWorkspacesButton"
+    ],
+    "plugins_center": [
+      "com.system76.CosmicAppletTime"
+    ],
+    "plugins_right": [
+      "com.system76.CosmicAppletStatusArea",
+      "com.system76.CosmicAppletAudio",
+      "com.system76.CosmicAppletBluetooth",
+      "com.system76.CosmicAppletNetwork",
+      "com.system76.CosmicAppletBattery",
+      "com.system76.CosmicAppletNotifications",
+      "com.system76.CosmicAppletPower"
+    ]
+  },
+  "dock": {
+    "size": "S",
+    "opacity": 0.80,
+    "expand_to_edges": false,
+    "anchor_gap": true,
+    "margin": 4,
+    "spacing": 2,
+    "padding_override": 4,
+    "border_radius_override": 14,
+    "autohide": "Never",
+    "plugins_center": [
+      "com.system76.CosmicPanelAppButton",
+      "com.system76.CosmicAppList",
+      "com.system76.CosmicAppletMinimize"
+    ]
+  },
+  "dark": {
+    "bg": "#141517",
+    "primary": "#1C1E21",
+    "secondary": "#25282C",
+    "component": "#282B30",
+    "text": "#EDEDEF",
+    "text_muted": "#9A9EA6",
+    "divider": "#34383E",
+    "border": "#4A4F57",
+    "accent": "#D4D7DD",
+    "accent_on": "#111214",
+    "success": "#7BC49A",
+    "warning": "#D9B87A",
+    "destructive": "#D98282",
+    "shade": "#00000052",
+    "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-dark.png"
+  },
+  "light": {
+    "bg": "#E8EAED",
+    "primary": "#F3F4F6",
+    "secondary": "#FFFFFF",
+    "component": "#FFFFFF",
+    "text": "#141619",
+    "text_muted": "#5C616B",
+    "divider": "#D0D4DA",
+    "border": "#B8BEC7",
+    "accent": "#2B2F36",
+    "accent_on": "#FFFFFF",
+    "success": "#2D7A4F",
+    "warning": "#9A6B1F",
+    "destructive": "#A83B3B",
+    "shade": "#00000014",
+    "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-light.png"
+  }
+}

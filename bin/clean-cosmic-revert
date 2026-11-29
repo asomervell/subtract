@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Revert current user's ~/.config/cosmic to the initial pre-clean-cosmic backup.
+
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+TARGET_DIR="$CONFIG_HOME/cosmic"
+INITIAL_BACKUP="$CONFIG_HOME/clean-cosmic-backups/initial"
+
+if [[ ! -d "$INITIAL_BACKUP" ]]; then
+  echo "No initial backup found at $INITIAL_BACKUP." >&2
+  echo "If you want to reset to stock Pop!_OS defaults, remove ~/.config/cosmic and log out/in." >&2
+  exit 1
+fi
+
+echo "Restoring original COSMIC config from $INITIAL_BACKUP ..."
+rm -rf "$TARGET_DIR"
+mkdir -p "$TARGET_DIR"
+if [[ -n "$(ls -A "$INITIAL_BACKUP" 2>/dev/null || true)" ]]; then
+  cp -a "$INITIAL_BACKUP/." "$TARGET_DIR/"
+fi
+
+echo "Reverted! Log out and back in if any component doesn't immediately refresh."
