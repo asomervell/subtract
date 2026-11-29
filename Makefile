@@ -1,4 +1,4 @@
-.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user dock-applets install-dock-applets-user clean
+.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user dock-applets dock-applets-deb install-dock-applets-user clean
 
 build:
 	python3 scripts/build_configs.py
@@ -33,6 +33,9 @@ install-settings-user: settings
 
 dock-applets:
 	bash scripts/build_dock_applets.sh --build-only
+
+dock-applets-deb: dock-applets
+	bash scripts/build_dock_applets_deb.sh
 
 install-dock-applets-user:
 	bash scripts/build_dock_applets.sh --install-user

@@ -31,8 +31,12 @@ jobs:
           bash -n bin/subtract-hidpi
           bash -n bin/subtract-session-sync
           bash -n bin/subtract-branding
+          bash -n bin/subtract-icons-install
+          bash -n bin/subtract-gtk-install
           bash -n scripts/build_deb.sh
           bash -n scripts/build_settings_deb.sh
+          bash -n scripts/build_dock_applets.sh
+          bash -n scripts/build_dock_applets_deb.sh
           bash -n install.sh
 
       - name: Build Subtract configs and .deb
@@ -94,9 +98,51 @@ jobs:
           name: subtract-settings-deb-${{ matrix.arch }}
           path: dist/subtract-settings_*_${{ matrix.arch }}.deb
 
+  build-dock-applets-deb:
+    name: Build subtract-dock-applets (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build & packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            fakeroot \
+            patch \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libdbus-1-dev \
+            libudev-dev \
+            libinput-dev
+
+      - name: Install Rust 1.95 toolchain
+        uses: dtolnay/rust-toolchain@1.95
+
+      - name: Build symmetric dock applets .deb
+        run: |
+          make dock-applets-deb
+          dpkg-deb --info dist/subtract-dock-applets_*_${{ matrix.arch }}.deb
+
+      - name: Upload subtract-dock-applets .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: subtract-dock-applets-deb-${{ matrix.arch }}
+          path: dist/subtract-dock-applets_*_${{ matrix.arch }}.deb
+
   release:
     name: Publish GitHub Release
-    needs: [build-deb, build-settings-deb]
+    needs: [build-deb, build-settings-deb, build-dock-applets-deb]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

@@ -286,7 +286,7 @@ if command -v flatpak >/dev/null 2>&1; then
     --unset-env=XCURSOR_THEME 2>/dev/null || true
 fi
 
-# 3b. Wire user-space symmetric dock applets when installed in ~/.local/bin (apt-safe, reversible)
+# 3b. Wire symmetric dock applets when installed in ~/.local/bin or /usr/libexec/subtract (apt-safe, reversible)
 USER_BIN_DIR="$HOME/.local/bin"
 USER_APP_DIR="$DATA_HOME/applications"
 mkdir -p "$USER_APP_DIR"
@@ -298,8 +298,13 @@ for spec in \
   IFS='|' read -r desktop_file orig_bin sub_bin <<< "$spec"
   sys_desktop="/usr/share/applications/${desktop_file}"
   user_desktop="${USER_APP_DIR}/${desktop_file}"
-  sub_bin_path="${USER_BIN_DIR}/${sub_bin}"
-  if [[ -x "$sub_bin_path" && -f "$sys_desktop" ]]; then
+  sub_bin_path=""
+  if [[ -x "${USER_BIN_DIR}/${sub_bin}" ]]; then
+    sub_bin_path="${USER_BIN_DIR}/${sub_bin}"
+  elif [[ -x "/usr/libexec/subtract/${sub_bin}" ]]; then
+    sub_bin_path="/usr/libexec/subtract/${sub_bin}"
+  fi
+  if [[ -n "$sub_bin_path" && -f "$sys_desktop" ]]; then
     if [[ -f "$user_desktop" ]] && \
        ! grep -q "^# Managed by subtract-apply$" "$user_desktop" && \
        [[ ! -f "$BACKUP_ROOT/${desktop_file}.orig" ]]; then
