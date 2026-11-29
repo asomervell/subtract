@@ -12,15 +12,20 @@ REMOTE=0
 REMOTE_SCALE=1
 REMOTE_GEOMETRY=""
 REMOTE_FPS=30
+REMOTE_RENDERER=software
+REMOTE_RENDER_NODE=/dev/dri/renderD128
 for option in "$@"; do
   case "$option" in
     --remote) REMOTE=1 ;;
     --scale=1|--scale=1.25|--scale=1.5|--scale=1.75|--scale=2) REMOTE_SCALE="${option#*=}" ;;
     --geometry=*) REMOTE_GEOMETRY="${option#*=}" ;;
     --fps=15|--fps=24|--fps=30|--fps=60) REMOTE_FPS="${option#*=}" ;;
+    --renderer=software|--renderer=gpu) REMOTE_RENDERER="${option#*=}" ;;
+    --render-node=*) REMOTE_RENDER_NODE="${option#*=}" ;;
     -h|--help)
       echo "Usage: bash install.sh [--remote] [--scale=1|1.25|1.5|1.75|2] [--geometry=WIDTHxHEIGHT] [--fps=15|24|30|60]"
       echo "--remote adds a localhost-only VNC desktop for this dedicated user (SSH tunnel required)."
+      echo "GPU hosts: add --renderer=gpu [--render-node=/dev/dri/renderD128] after installing the graphics driver."
       exit 0 ;;
     *) echo "Unknown option: $option" >&2; exit 2 ;;
   esac
@@ -302,7 +307,7 @@ if [[ "$REMOTE" -eq 1 ]]; then
     echo "This release does not include subtract-remote; install a release that contains remote support." >&2
     exit 1
   }
-  REMOTE_OPTIONS=(--scale "$REMOTE_SCALE" --fps "$REMOTE_FPS")
+  REMOTE_OPTIONS=(--scale "$REMOTE_SCALE" --fps "$REMOTE_FPS" --renderer "$REMOTE_RENDERER" --render-node "$REMOTE_RENDER_NODE")
   [[ -n "$REMOTE_GEOMETRY" ]] && REMOTE_OPTIONS+=(--geometry "$REMOTE_GEOMETRY")
   subtract-remote setup "${REMOTE_OPTIONS[@]}"
 fi

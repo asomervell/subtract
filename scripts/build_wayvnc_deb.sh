@@ -15,7 +15,7 @@ if [[ "$EUID" -eq 0 ]]; then SUDO=(); else SUDO=(sudo); fi
 if [[ "$INSTALL" -eq 1 ]]; then
   "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential dpkg-dev meson ninja-build pkg-config curl ca-certificates patch \
-    libdrm-dev libpixman-1-dev libgnutls28-dev nettle-dev libgmp-dev libturbojpeg0-dev \
+    libdrm-dev libgbm-dev libpixman-1-dev libgnutls28-dev nettle-dev libgmp-dev libturbojpeg0-dev \
     libwayland-dev libxkbcommon-dev libjansson-dev zlib1g-dev
 fi
 work=$(mktemp -d)
@@ -32,9 +32,9 @@ for spec in aml:1.0.0 neatvnc:1.0.4 wayvnc:0.10.2; do
   fi
   options=()
   if [[ "$project" == neatvnc ]]; then
-    options=(-Dh264=disabled -Dgbm=disabled -Djpeg=enabled -Dtls=enabled -Dnettle=enabled)
+    options=(-Dh264=disabled -Dgbm=enabled -Djpeg=enabled -Dtls=enabled -Dnettle=enabled)
   elif [[ "$project" == wayvnc ]]; then
-    options=(-Dscreencopy-dmabuf=disabled -Dpam=disabled)
+    options=(-Dscreencopy-dmabuf=enabled -Dpam=disabled)
   fi
   # System headers keep their actual paths; staged .pc files locate private deps.
   meson setup "$work/$project-build" "$work/$project-$version" --prefix="$prefix" \
@@ -62,20 +62,20 @@ done
 arch=$(dpkg --print-architecture)
 cat > "$stage/DEBIAN/control" <<EOF
 Package: subtract-wayvnc
-Version: 0.10.2-2
+Version: 0.10.2-3
 Section: graphics
 Priority: optional
 Architecture: $arch
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
-Depends: libc6, libpixman-1-0, libwayland-client0, libxkbcommon0, libjansson4, zlib1g, libturbojpeg0 | libturbojpeg, libgnutls30t64, libnettle8t64, libhogweed6t64, libgmp10
+Depends: libc6, libdrm2, libgbm1, libpixman-1-0, libwayland-client0, libxkbcommon0, libjansson4, zlib1g, libturbojpeg0 | libturbojpeg, libgnutls30t64, libnettle8t64, libhogweed6t64, libgmp10
 Description: Private native Wayland VNC runtime for Subtract
  WayVNC 0.10.2, NeatVNC 1.0.4 and AML 1.0.0 under /opt/subtract/wayvnc.
  Does not replace distribution libraries. Listen on loopback behind SSH.
 EOF
 dist=${SUBTRACT_DIST_DIR:-"$HOME/.cache/subtract/wayvnc"}
 mkdir -p "$dist"
-deb="$dist/subtract-wayvnc_0.10.2-2_$arch.deb"
+deb="$dist/subtract-wayvnc_0.10.2-3_$arch.deb"
 dpkg-deb --root-owner-group --build "$stage" "$deb"
 if [[ "$INSTALL" -eq 1 ]]; then
   "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$deb"

@@ -2,15 +2,61 @@ import importlib.machinery
 import importlib.util
 from pathlib import Path
 import tempfile
+import stat
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 loader = importlib.machinery.SourceFileLoader('remote', str(Path(__file__).parents[1] / 'bin/subtract-remote'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 remote = importlib.util.module_from_spec(spec)
 loader.exec_module(remote)
 
+renderer_loader = importlib.machinery.SourceFileLoader(
+    'render_environment', str(Path(__file__).parents[1] / 'remote/render-environment.py'))
+renderer_spec = importlib.util.spec_from_loader(renderer_loader.name, renderer_loader)
+renderer = importlib.util.module_from_spec(renderer_spec)
+renderer_loader.exec_module(renderer)
+
 
 class RemoteTest(unittest.TestCase):
+    def test_existing_profiles_keep_software_rendering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = renderer.renderer_environment(Path(directory), {}, 'host')
+            self.assertEqual(env['WLR_RENDERER'], 'pixman')
+            self.assertEqual(env['LIBGL_ALWAYS_SOFTWARE'], '1')
+
+    def test_gpu_profile_clears_inherited_software_overrides(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            (config / 'renderer').write_text('gpu\n')
+            (config / 'render-node').write_text('/dev/dri/renderD128\n')
+            actual_stat = Path.stat
+
+            def device_stat(path, *args, **kwargs):
+                if str(path) == '/dev/dri/renderD128':
+                    return SimpleNamespace(st_mode=stat.S_IFCHR | 0o660)
+                return actual_stat(path, *args, **kwargs)
+
+            with mock.patch.object(Path, 'stat', device_stat), mock.patch.object(renderer.os, 'access', return_value=True):
+                env = renderer.renderer_environment(config, {
+                    'LIBGL_ALWAYS_SOFTWARE': '1', 'GALLIUM_DRIVER': 'llvmpipe',
+                    'MESA_LOADER_DRIVER_OVERRIDE': 'swrast', 'WAYLAND_DISPLAY': 'wayland-0'}, 'desktop')
+            self.assertEqual(env['WLR_RENDERER'], 'gles2')
+            self.assertEqual(env['WLR_RENDERER_ALLOW_SOFTWARE'], '0')
+            self.assertEqual(env['WAYLAND_DISPLAY'], 'wayland-0')
+            self.assertNotIn('LIBGL_ALWAYS_SOFTWARE', env)
+            self.assertNotIn('GALLIUM_DRIVER', env)
+            self.assertNotIn('MESA_LOADER_DRIVER_OVERRIDE', env)
+
+    def test_gpu_profile_rejects_missing_device_without_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            (config / 'renderer').write_text('gpu\n')
+            (config / 'render-node').write_text('/dev/dri/renderD999999\n')
+            with self.assertRaises(OSError):
+                renderer.renderer_environment(config, {}, 'host')
+
     def test_localhost_and_home_quoting(self):
         unit = remote.unit_text('testuser', Path('/home/test user%home'), 1001)
         self.assertIn('User=testuser', unit)

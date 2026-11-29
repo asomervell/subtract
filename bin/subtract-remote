@@ -114,6 +114,10 @@ def main():
     parser.add_argument('--geometry', help='physical framebuffer pixels, for example 3024x1850 for a 1512x925 logical desktop at 2x')
     parser.add_argument('--fps', type=int, choices=[15, 24, 30, 60], default=30,
                         help='maximum VNC update rate (default: 30)')
+    parser.add_argument('--renderer', choices=['software', 'gpu'], default='software',
+                        help='explicit renderer; GPU mode requires an installed graphics driver')
+    parser.add_argument('--render-node', default='/dev/dri/renderD128',
+                        help='GPU render device for --renderer gpu')
     args = parser.parse_args()
     geometry = args.geometry or f'{int(1920 * args.scale)}x{int(1200 * args.scale)}'
     match = re.fullmatch(r'([0-9]{3,4})x([0-9]{3,4})', geometry)
@@ -150,6 +154,11 @@ def main():
         run('sudo', 'systemctl', 'daemon-reload')
         print('Remote service removed. Credentials and desktop preferences retained in ' + str(config))
         return 0
+    if args.renderer == 'gpu':
+        node = Path(args.render_node)
+        if (node.parent != Path('/dev/dri') or not node.name.startswith('renderD')
+                or not node.is_char_device() or not os.access(node, os.R_OK | os.W_OK)):
+            parser.error('GPU mode requires read/write access to the selected /dev/dri/renderD* device')
     if not shutil.which('start-cosmic'):
         parser.error('Install COSMIC before configuring remote access')
     active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
@@ -199,6 +208,8 @@ def main():
             shutil.copy2(path, backup)
         path.write_text('None\n')
     (config / 'scale').write_text(str(args.scale) + '\n')
+    private_write(config / 'renderer', args.renderer + '\n')
+    private_write(config / 'render-node', args.render_node + '\n')
     for source in support.iterdir():
         if source.suffix in ('.sh', '.py'):
             destination = config / source.name
@@ -206,7 +217,8 @@ def main():
             destination.chmod(0o700)
     (config / 'bin').mkdir(exist_ok=True, mode=0o700)
     wrapper = config / 'bin/cosmic-launcher'
-    wrapper.write_text('#!/bin/sh\nexport ICED_BACKEND=tiny-skia\nexec /usr/bin/cosmic-launcher "$@"\n')
+    launcher_backend = 'export ICED_BACKEND=tiny-skia\n' if args.renderer == 'software' else ''
+    wrapper.write_text('#!/bin/sh\n' + launcher_backend + 'exec /usr/bin/cosmic-launcher "$@"\n')
     wrapper.chmod(0o700)
     if not (config / 'credentials.txt').exists():
         password = ''.join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8))
@@ -252,6 +264,7 @@ def main():
     print(f'For username-based VNC authentication, use {user} with that same VNC password.')
     print('Search: press and release Super, or Ctrl+Alt+Space. A held modifier alone does not activate it.')
     print(f'Render profile: {geometry} physical pixels, {args.scale}x COSMIC scale, max {args.fps} fps.')
+    print(f'Renderer: {args.renderer}. GPU mode still requires verification of the actual EGL renderer.')
     if active:
         print('The service was already running; its initial geometry takes effect on the next restart.')
     print('Native Wayland: headless host + COSMIC + WayVNC. Xvnc and Xwayland are disabled.')

@@ -20,6 +20,8 @@ for _ in range(60):
             # Clear a previous X11 session's activation variables as well.
             env.setdefault('DISPLAY', '')
             env.setdefault('XAUTHORITY', '')
+            # D-Bus cannot unset variables; clear a previous software profile.
+            env.setdefault('LIBGL_ALWAYS_SOFTWARE', '0')
             subprocess.run(['dbus-update-activation-environment', '--systemd'] +
                            [f'{key}={env[key]}' for key in keys if key in env], env=env, check=True)
             raise SystemExit(0)

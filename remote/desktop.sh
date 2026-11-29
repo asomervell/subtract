@@ -2,9 +2,12 @@
 # Launched by the headless Wayland host, with its WAYLAND_DISPLAY and SWAYSOCK.
 set -eu
 config="$HOME/.config/subtract/remote"
+if [ "${SUBTRACT_DESKTOP_RENDER_READY:-}" != 1 ]; then
+    exec python3 "$config/render-environment.py" desktop "$config/desktop.sh"
+fi
 export SUBTRACT_HOST_SWAYSOCK="$SWAYSOCK"
 export DISPLAY= XAUTHORITY= COSMIC_BACKEND=winit WINIT_UNIX_BACKEND=wayland
-export COSMIC_DISABLE_XWAYLAND=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe WGPU_BACKEND=gl
+export COSMIC_DISABLE_XWAYLAND=1 WGPU_BACKEND=gl
 export XDG_CURRENT_DESKTOP=COSMIC XDG_SESSION_DESKTOP=COSMIC XDG_SESSION_TYPE=wayland
 export GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export PATH="$config/bin:$PATH"

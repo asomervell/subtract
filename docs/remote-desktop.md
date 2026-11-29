@@ -117,6 +117,48 @@ Neither turning up JPEG quality nor enlarging fonts can recover missing pixels.
 Sources: [Screens image quality settings](https://help.edovia.com/en/screens-5/features/images-quality)
 and [Screens High Performance requirements](https://help.edovia.com/en/screens-5/features/high-performance-screen-sharing).
 
+## GPU experiment (hardware validation pending)
+
+The default renderer remains `software`. Existing profiles without a renderer
+file also retain that behavior. On a dedicated Ubuntu NVIDIA test host, install
+the source version of Subtract containing this option, then run:
+
+```sh
+sudo bash scripts/prepare_gpu_host.sh
+# Reboot after the graphics driver is installed, then log in again.
+nvidia-smi
+subtract-remote setup --renderer gpu --render-node /dev/dri/renderD128 \
+    --geometry 3024x1986 --scale 2 --fps 60
+```
+
+The installer also accepts `--renderer=gpu` and `--render-node=...`. GPU mode
+requires read/write access to the selected render device, selects the GLES2 host
+renderer, and removes the llvmpipe/software overrides from COSMIC. It refuses a
+missing render device and disables wlroots' software GLES fallback. A valid
+device is a prerequisite, not proof of GPU rendering: inspect renderer logs and
+run the application probe before claiming success. Reconfiguring an already
+running service requires a restart to change renderer.
+
+The private WayVNC runtime 0.10.2-3 enables GBM and DMA-BUF capture support. This
+does not establish zero-copy capture or hardware encoding; VNC still negotiates
+the viewer's supported encodings. COSMIC is still nested in the headless host,
+and its current winit output timing remains 60 Hz. Raising the VNC cap cannot
+prove a higher desktop rendering rate.
+
+Run `scripts/benchmark_remote_render.py --require-gpu` from a terminal inside the
+COSMIC session. It reports the GL renderer, physical drawing dimensions and
+application draw callbacks. The test exits unsuccessfully for a software
+renderer. It does **not** measure displayed client fps, capture, encoding or
+network latency. Capture/encode timing and Moonlight client statistics must be
+collected separately at the same geometry before comparing transports.
+
+Acceptance sequence: one accelerated full-resolution desktop; input and text
+quality checks; hardware-encoded interactive streaming; then 2/4/8 independent
+sandbox sessions sharing one GPU. Record each session's active and idle load,
+GPU memory, renderer/encoder utilization, client fps and latency. Container
+device sharing provides no fixed percentage of GPU time. No GPU performance,
+streaming or sandbox-density result has been established yet.
+
 ## Search and modifier keys
 
 COSMIC's default search shortcut requires a **press and release** of Super.
