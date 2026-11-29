@@ -20,6 +20,10 @@
     "dark": "MacTahoe-Glass-Dark",
     "light": "MacTahoe-Glass-Light"
   },
+  "cursors": {
+    "dark": "MacTahoe-dark-cursors",
+    "light": "MacTahoe-cursors"
+  },
   "frosted": {
     "strength": "High2",
     "windows": true,
@@ -64,7 +68,7 @@
     "interface_density": "Standard",
     "show_minimize": true,
     "show_maximize": true,
-    "apply_theme_global": true
+    "apply_theme_global": false
   },
   "touchpad": {
     "natural_scroll": true,
@@ -80,7 +84,7 @@
   ],
   "panel": {
     "size": "XS",
-    "opacity": 0.74,
+    "opacity": 0.42,
     "expand_to_edges": true,
     "anchor_gap": false,
     "margin": 0,
@@ -105,14 +109,16 @@
     ]
   },
   "dock": {
-    "size": "S",
-    "opacity": 0.72,
+    "size": "L",
+    "background": "Light",
+    "opacity": 0.18,
     "expand_to_edges": false,
     "anchor_gap": true,
-    "margin": 6,
-    "spacing": 4,
-    "padding_override": 5,
-    "border_radius_override": 14,
+    "margin": 8,
+    "spacing": 6,
+    "padding_override": 6,
+    "border_radius_override": 22,
+    "border_width": 1.0,
     "autohide": "Never",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",

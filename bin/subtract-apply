@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Apply Subtract configs to the current user's ~/.config/cosmic
 # Automatically backs up existing user config once before overwriting,
+# installs/activates MacTahoe icons, cursors, GTK3/GTK4 glass + traffic lights,
 # and applies safe ARM64 / Parallels polish when detected.
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
@@ -31,16 +32,102 @@ if [[ ! -d "$BACKUP_ROOT/initial" ]]; then
   fi
 fi
 
+# Back up original GNOME/GTK gsettings once for clean revert
+if [[ ! -f "$BACKUP_ROOT/gsettings.orig" ]] && command -v gsettings >/dev/null 2>&1; then
+  {
+    echo "gtk_theme=$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null || echo "'adw-gtk3-dark'")"
+    echo "icon_theme=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null || echo "'Cosmic'")"
+    echo "cursor_theme=$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null || echo "'Pop'")"
+    echo "button_layout=$(gsettings get org.gnome.desktop.wm.preferences button-layout 2>/dev/null || echo "':minimize,maximize,close'")"
+  } > "$BACKUP_ROOT/gsettings.orig"
+fi
+
 echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
-# Ensure MacTahoe + translucent monochromatic Glass variants are installed
-if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]]; then
+# 1. Ensure MacTahoe icons, cursors & Light/Dark translucent Glass variants are installed
+if [[ ! -d "/usr/share/icons/MacTahoe-Glass-Light" && ! -d "$DATA_HOME/icons/MacTahoe-Glass-Light" ]] || \
+   [[ ! -d "/usr/share/icons/MacTahoe-cursors" && ! -d "$DATA_HOME/icons/MacTahoe-cursors" ]]; then
   if [[ -x "/usr/bin/subtract-icons-install" ]]; then
     /usr/bin/subtract-icons-install --dest "$DATA_HOME/icons" || true
   elif [[ -x "$SCRIPT_DIR/subtract-icons-install" ]]; then
     "$SCRIPT_DIR/subtract-icons-install" --dest "$DATA_HOME/icons" || true
   fi
+fi
+
+# 2. Ensure MacTahoe-Light & MacTahoe-Dark GTK3/GTK4 themes are installed
+THEME_ROOT=""
+if [[ -d "/usr/share/themes/MacTahoe-Dark" ]]; then
+  THEME_ROOT="/usr/share/themes"
+elif [[ -d "$DATA_HOME/themes/MacTahoe-Dark" ]]; then
+  THEME_ROOT="$DATA_HOME/themes"
+elif [[ -d "$HOME/.themes/MacTahoe-Dark" ]]; then
+  THEME_ROOT="$HOME/.themes"
+else
+  if [[ -x "/usr/bin/subtract-gtk-install" ]]; then
+    /usr/bin/subtract-gtk-install --dest "$DATA_HOME/themes" || true
+  elif [[ -x "$SCRIPT_DIR/subtract-gtk-install" ]]; then
+    "$SCRIPT_DIR/subtract-gtk-install" --dest "$DATA_HOME/themes" || true
+  fi
+  [[ -d "$DATA_HOME/themes/MacTahoe-Dark" ]] && THEME_ROOT="$DATA_HOME/themes"
+fi
+
+# 3. Activate MacTahoe GTK3/GTK4/libadwaita glass + left-side macOS traffic lights
+IS_DARK="false"
+if [[ -f "$TARGET_DIR/com.system76.CosmicTheme.Mode/v1/is_dark" ]]; then
+  IS_DARK="$(tr -d '[:space:]' < "$TARGET_DIR/com.system76.CosmicTheme.Mode/v1/is_dark")"
+fi
+
+if [[ "$IS_DARK" == "true" ]]; then
+  GTK_THEME_NAME="MacTahoe-Dark"
+  ICON_THEME_NAME="MacTahoe-Glass-Dark"
+  CURSOR_THEME_NAME="MacTahoe-dark-cursors"
+else
+  GTK_THEME_NAME="MacTahoe-Light"
+  ICON_THEME_NAME="MacTahoe-Glass-Light"
+  CURSOR_THEME_NAME="MacTahoe-cursors"
+fi
+
+if [[ -n "$THEME_ROOT" && -d "$THEME_ROOT/$GTK_THEME_NAME" ]]; then
+  echo "Activating $GTK_THEME_NAME (GTK3/GTK4/libadwaita glass + macOS traffic lights) ..."
+  for gtkver in gtk-3.0 gtk-4.0; do
+    if [[ -d "$THEME_ROOT/$GTK_THEME_NAME/$gtkver" ]]; then
+      mkdir -p "$CONFIG_HOME/$gtkver"
+      for item in gtk.css gtk-dark.css assets windows-assets; do
+        if [[ -e "$THEME_ROOT/$GTK_THEME_NAME/$gtkver/$item" ]]; then
+          rm -rf "$CONFIG_HOME/$gtkver/$item"
+          ln -s "$THEME_ROOT/$GTK_THEME_NAME/$gtkver/$item" "$CONFIG_HOME/$gtkver/$item"
+        fi
+      done
+      touch "$CONFIG_HOME/$gtkver/.subtract-mactahoe"
+    fi
+  done
+fi
+
+if command -v gsettings >/dev/null 2>&1; then
+  gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface icon-theme "$ICON_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface cursor-theme "$CURSOR_THEME_NAME" 2>/dev/null || true
+  gsettings set org.gnome.desktop.wm.preferences button-layout 'close,minimize,maximize:' 2>/dev/null || true
+fi
+
+# Ensure COSMIC Wayland compositor uses MacTahoe cursor theme on login
+mkdir -p "$CONFIG_HOME/environment.d"
+cat > "$CONFIG_HOME/environment.d/90-subtract.conf" <<EOF
+XCURSOR_THEME=${CURSOR_THEME_NAME}
+EOF
+
+# Expose themes, icons & gtk-4.0 glass CSS to user Flatpak apps
+if command -v flatpak >/dev/null 2>&1; then
+  flatpak override --user \
+    --filesystem=xdg-config/gtk-3.0:ro \
+    --filesystem=xdg-config/gtk-4.0:ro \
+    --filesystem=xdg-data/themes:ro \
+    --filesystem=xdg-data/icons:ro \
+    --filesystem=~/.themes:ro \
+    --filesystem=~/.icons:ro \
+    --env="GTK_THEME=${GTK_THEME_NAME}" \
+    --env="XCURSOR_THEME=${CURSOR_THEME_NAME}" 2>/dev/null || true
 fi
 
 # Restart dock applets so freedesktop-icons refreshes its startup LazyLock theme cache
@@ -92,4 +179,4 @@ elif [[ -x "$SCRIPT_DIR/subtract-hidpi" ]]; then
   "$SCRIPT_DIR/subtract-hidpi" || true
 fi
 
-echo "Done! COSMIC reloads most settings live; log out and back in if panels or titlebars need a full refresh."
+echo "Done! COSMIC reloads most settings live; log out and back in if panels, cursors, or titlebars need a full refresh."

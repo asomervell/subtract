@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Revert current user's ~/.config/cosmic to the initial pre-Subtract backup,
-# and clean up any Subtract-managed user launcher overrides.
+# and clean up any Subtract-managed GTK, cursor, gsettings, and launcher overrides.
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
@@ -23,6 +23,28 @@ if [[ -n "$(ls -A "$INITIAL_BACKUP" 2>/dev/null || true)" ]]; then
   cp -a "$INITIAL_BACKUP/." "$TARGET_DIR/"
 fi
 
+# Remove Subtract-managed MacTahoe GTK3/GTK4 links
+for gtkver in gtk-3.0 gtk-4.0; do
+  if [[ -f "$CONFIG_HOME/$gtkver/.subtract-mactahoe" ]]; then
+    echo "Removing Subtract MacTahoe $gtkver overrides ..."
+    for item in gtk.css gtk-dark.css assets windows-assets; do
+      [[ -L "$CONFIG_HOME/$gtkver/$item" ]] && rm -f "$CONFIG_HOME/$gtkver/$item"
+    done
+    rm -f "$CONFIG_HOME/$gtkver/.subtract-mactahoe"
+  fi
+done
+
+# Restore original gsettings
+if [[ -f "$BACKUP_ROOT/gsettings.orig" ]] && command -v gsettings >/dev/null 2>&1; then
+  echo "Restoring original GTK / cursor / window-button gsettings ..."
+  # shellcheck disable=SC1090
+  source "$BACKUP_ROOT/gsettings.orig"
+  [[ -n "${gtk_theme:-}" ]] && gsettings set org.gnome.desktop.interface gtk-theme "$gtk_theme" 2>/dev/null || true
+  [[ -n "${icon_theme:-}" ]] && gsettings set org.gnome.desktop.interface icon-theme "$icon_theme" 2>/dev/null || true
+  [[ -n "${cursor_theme:-}" ]] && gsettings set org.gnome.desktop.interface cursor-theme "$cursor_theme" 2>/dev/null || true
+  [[ -n "${button_layout:-}" ]] && gsettings set org.gnome.desktop.wm.preferences button-layout "$button_layout" 2>/dev/null || true
+fi
+
 # Revert Subtract-managed Chrome launcher override if present
 USER_APP_DIR="$DATA_HOME/applications"
 USER_CHROME_DESKTOP="$USER_APP_DIR/google-chrome.desktop"
@@ -36,5 +58,8 @@ elif [[ -f "$USER_CHROME_DESKTOP" ]] && grep -q "^# Managed by subtract-apply$" 
   rm -f "$USER_CHROME_DESKTOP"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
 fi
+
+pkill -x cosmic-app-list 2>/dev/null || true
+pkill -f '^cosmic-panel-button' 2>/dev/null || true
 
 echo "Reverted! Log out and back in if any component doesn't immediately refresh."

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Subtract — Calm, minimal desktop UX for Ubuntu &amp; Pop!_OS</title>
+  <meta name="description" content="Subtract removes visual noise, thick borders, and friction from Ubuntu and Pop!_OS COSMIC. One command to install. One command to undo." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #F7F6F2;
+      --surface: #FCFCFA;
+      --surface-2: #F0EFE9;
+      --ink: #181817;
+      --muted: #73716C;
+      --border: #E5E4DE;
+      --code-bg: #181817;
+      --code-ink: #F6F5F0;
+      --shadow: 0 24px 60px rgba(24, 24, 23, 0.08), 0 2px 8px rgba(24, 24, 23, 0.04);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #141413;
+        --surface: #1A1A19;
+        --surface-2: #232321;
+        --ink: #F6F5F0;
+        --muted: #9C9A95;
+        --border: #2C2B29;
+        --code-bg: #1E1E1C;
+        --code-ink: #F6F5F0;
+        --shadow: 0 28px 72px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      line-height: 1.6;
+    }
+
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 72px 24px 96px;
+    }
+
+    header {
+      max-width: 640px;
+      margin-bottom: 44px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      letter-spacing: -0.01em;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(2.4rem, 5vw, 3.6rem);
+      font-weight: 600;
+      letter-spacing: -0.04em;
+      line-height: 1.06;
+    }
+
+    .lead {
+      margin: 0;
+      font-size: 1.15rem;
+      color: var(--muted);
+      letter-spacing: -0.015em;
+    }
+
+    .shot-frame {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      margin-bottom: 64px;
+      aspect-ratio: 16 / 10;
+    }
+
+    .shot-frame img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .shot-placeholder {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px 20px 18px;
+      background:
+        radial-gradient(ellipse at 25% 20%, rgba(255,255,255,0.12), transparent 55%),
+        radial-gradient(ellipse at 78% 78%, rgba(255,255,255,0.06), transparent 55%),
+        linear-gradient(155deg, #252523 0%, #141413 62%, #1D1D1B 100%);
+      color: #F6F5F0;
+    }
+
+    .mock-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 6px 14px;
+      border-radius: 10px;
+      background: rgba(24, 24, 23, 0.44);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(18px);
+      font-size: 12px;
+      color: rgba(246, 245, 240, 0.86);
+    }
+
+    .mock-win {
+      margin: auto;
+      width: min(560px, 86%);
+      border-radius: 12px;
+      background: rgba(26, 26, 25, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      backdrop-filter: blur(28px);
+      padding: 14px 18px 22px;
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.45);
+    }
+
+    .mock-win-top {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-bottom: 18px;
+    }
+
+    .dot { width: 10px; height: 10px; border-radius: 999px; display: inline-block; }
+    .dot.r { background: #FF5F56; }
+    .dot.y { background: #FFBD2E; }
+    .dot.g { background: #27C93F; }
+
+    .mock-win-title {
+      margin-left: 8px;
+      font-size: 12px;
+      color: rgba(246, 245, 240, 0.65);
+    }
+
+    .mock-win-body {
+      font-family: "JetBrains Mono", monospace;
+      font-size: 13px;
+      color: rgba(246, 245, 240, 0.88);
+      line-height: 1.7;
+    }
+
+    .mock-dock {
+      margin: 0 auto;
+      display: inline-flex;
+      gap: 10px;
+      padding: 8px 12px;
+      border-radius: 20px;
+      background: rgba(247, 246, 242, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(24px);
+    }
+
+    .mock-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.08));
+      border: 1px solid rgba(255,255,255,0.22);
+    }
+
+    section {
+      max-width: 680px;
+      margin-bottom: 52px;
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 1.15rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+
+    p {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 1.02rem;
+    }
+
+    p strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .install-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--code-bg);
+      color: var(--code-ink);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin: 18px 0 14px;
+    }
+
+    .install-box code {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 0.94rem;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .copy-btn {
+      flex-shrink: 0;
+      appearance: none;
+      border: 1px solid rgba(246, 245, 240, 0.2);
+      background: rgba(246, 245, 240, 0.08);
+      color: var(--code-ink);
+      font-family: "Inter", sans-serif;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 140ms ease;
+    }
+
+    .copy-btn:hover {
+      background: rgba(246, 245, 240, 0.16);
+    }
+
+    .meta-note {
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .meta-note code {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 0.86em;
+      color: var(--ink);
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    footer {
+      max-width: 680px;
+      padding-top: 28px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    footer a {
+      color: var(--ink);
+      text-decoration: none;
+      border-bottom: 1px solid var(--border);
+    }
+
+    footer a:hover {
+      border-bottom-color: var(--ink);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">Subtract OS &middot; Built on Ubuntu &amp; Pop!_OS COSMIC</div>
+      <h1>Subtract.</h1>
+      <p class="lead">
+        A calm, translucent glass desktop layer for Ubuntu and Pop!_OS — taking away visual noise, thick borders, and friction until only your work remains.
+      </p>
+    </header>
+
+    <div class="shot-frame" id="shotFrame">
+      <img
+        id="heroShot"
+        src="screenshot.png"
+        alt="Subtract desktop running on Pop!_OS COSMIC with translucent Liquid Glass dock and monochromatic MacTahoe icons"
+        onerror="this.style.display='none'; document.getElementById('shotFallback').style.display='flex';"
+      />
+      <div class="shot-placeholder" id="shotFallback" style="display:none;">
+        <div class="mock-bar">
+          <span>Workspaces</span>
+          <span>Subtract</span>
+          <span>100%</span>
+        </div>
+        <div class="mock-win">
+          <div class="mock-win-top">
+            <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+            <span class="mock-win-title">Terminal &mdash; subtractos.com</span>
+          </div>
+          <div class="mock-win-body">
+            $ curl -fsSL https://subtractos.com/install.sh | bash<br/>
+            <span style="opacity:0.6;"># Installing COSMIC + Subtract Paper &amp; Stone + Liquid Glass&hellip;</span>
+          </div>
+        </div>
+        <div class="mock-dock">
+          <div class="mock-icon"></div>
+          <div class="mock-icon"></div>
+          <div class="mock-icon"></div>
+          <div class="mock-icon"></div>
+          <div class="mock-icon"></div>
+        </div>
+      </div>
+    </div>
+
+    <section>
+      <h2>Why</h2>
+      <p>
+        Most Linux desktop tweaks <strong>add</strong> — more extensions, more widgets, more glowing borders, more tiling keybindings. Subtract removes instead.
+      </p>
+      <p>
+        Built on System76&rsquo;s Rust-powered <strong>COSMIC</strong> desktop, Subtract gives you quiet Paper &amp; Architectural Stone surfaces, frosted translucency, Inter &amp; JetBrains Mono typography, floating pointer-first windows, natural trackpad gestures, MacTahoe glass icons &amp; cursors, and a native settings app — packaged cleanly with zero system conflicts.
+      </p>
+    </section>
+
+    <section>
+      <h2>Install on Ubuntu or Pop!_OS</h2>
+      <p>
+        Works on <strong>Pop!_OS 26.04</strong> and stock <strong>Ubuntu 26.04 / 24.04</strong> (<code>amd64</code> &amp; <code>arm64</code>). On stock Ubuntu, the installer safely installs <code>cosmic-session</code> alongside GNOME without touching Ubuntu&rsquo;s kernel or base packages.
+      </p>
+
+      <div class="install-box">
+        <code id="installCmd">curl -fsSL https://subtractos.com/install.sh | bash</code>
+        <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+      </div>
+
+      <p class="meta-note">
+        100% reversible &mdash; your original settings are backed up automatically. Undo anytime with <code>subtract-revert</code>.
+      </p>
+    </section>
+
+    <footer>
+      <span>Subtract &middot; Open Source</span>
+      <span>
+        <a href="https://github.com/asomervell/subtract">GitHub</a>
+        &nbsp;&middot;&nbsp;
+        <a href="https://github.com/asomervell/subtract/releases">Releases</a>
+        &nbsp;&middot;&nbsp;
+        <a href="install.sh">install.sh</a>
+      </span>
+    </footer>
+  </main>
+
+  <script>
+    const btn = document.getElementById('copyBtn');
+    const cmd = document.getElementById('installCmd').textContent;
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(cmd);
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+      } catch {
+        btn.textContent = 'Select & Copy';
+      }
+    });
+  </script>
+</body>
+</html>

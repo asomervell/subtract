@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Install prebuilt MacTahoe-Light and MacTahoe-Dark GTK3 / GTK4 / libadwaita themes
+# (MIT-licensed, from https://github.com/vinceliuice/MacTahoe-gtk-theme) with zero build deps.
+#
+# Usage:
+#   subtract-gtk-install [--dest DIR] [--source DIR]
+
+DEST_DIR=""
+SOURCE_DIR=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -d|--dest)
+      DEST_DIR="$2"
+      shift 2
+      ;;
+    -s|--source)
+      SOURCE_DIR="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "Usage: subtract-gtk-install [--dest DIR] [--source DIR]"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "$DEST_DIR" ]]; then
+  if [[ "$EUID" -eq 0 ]]; then
+    DEST_DIR="/usr/share/themes"
+  else
+    DEST_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/themes"
+  fi
+fi
+
+mkdir -p "$DEST_DIR"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+BASE_URL="https://raw.githubusercontent.com/vinceliuice/MacTahoe-gtk-theme/main/release"
+
+for variant in MacTahoe-Light MacTahoe-Dark; do
+  TARBALL=""
+  if [[ -n "$SOURCE_DIR" && -f "$SOURCE_DIR/release/${variant}.tar.xz" ]]; then
+    TARBALL="$SOURCE_DIR/release/${variant}.tar.xz"
+  elif [[ -n "$SOURCE_DIR" && -f "$SOURCE_DIR/${variant}.tar.xz" ]]; then
+    TARBALL="$SOURCE_DIR/${variant}.tar.xz"
+  else
+    TARBALL="$TMP_DIR/${variant}.tar.xz"
+    echo "==> Downloading ${variant}.tar.xz from vinceliuice/MacTahoe-gtk-theme..."
+    curl -fsSL "${BASE_URL}/${variant}.tar.xz" -o "$TARBALL"
+  fi
+
+  rm -rf "${DEST_DIR:?}/${variant}"
+  tar -xJf "$TARBALL" -C "$DEST_DIR"
+  echo "    Installed ${DEST_DIR}/${variant}"
+done
+
+# Ensure ~/.themes mirrors user themes for legacy GTK3 apps & Flatpaks
+if [[ "$EUID" -ne 0 && "$DEST_DIR" != "$HOME/.themes" ]]; then
+  mkdir -p "$HOME/.themes"
+  for variant in MacTahoe-Light MacTahoe-Dark; do
+    ln -sfn "$DEST_DIR/$variant" "$HOME/.themes/$variant"
+  done
+fi
+
+# Also install 4K MacTahoe day/night wallpapers (for rich Liquid Glass refraction)
+if [[ "$EUID" -eq 0 ]]; then
+  BG_DIR="/usr/share/backgrounds/subtract"
+else
+  BG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/backgrounds/subtract"
+fi
+mkdir -p "$BG_DIR"
+WP_BASE_URL="https://raw.githubusercontent.com/vinceliuice/MacTahoe-gtk-theme/main/wallpaper"
+for wp in MacTahoe-day.jpeg MacTahoe-night.jpeg; do
+  if [[ -n "$SOURCE_DIR" && -f "$SOURCE_DIR/wallpaper/$wp" ]]; then
+    cp -f "$SOURCE_DIR/wallpaper/$wp" "$BG_DIR/$wp"
+  else
+    curl -fsSL "${WP_BASE_URL}/${wp}" -o "$BG_DIR/$wp" 2>/dev/null || true
+  fi
+done
+
+echo "Done! Installed MacTahoe-Light and MacTahoe-Dark GTK3/GTK4 themes + 4K wallpapers."

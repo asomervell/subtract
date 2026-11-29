@@ -75,6 +75,30 @@ mkdir -p "$DEST_DIR"
 echo "==> Installing MacTahoe icon theme (bold 2x HiDPI panel icons) to $DEST_DIR ..."
 bash "$SOURCE_DIR/install.sh" -d "$DEST_DIR" -n MacTahoe -b >/dev/null
 
+# Install MacTahoe cursors (Light & Dark, with both xcursor binaries and scalable SVGs)
+if [[ -d "$SOURCE_DIR/cursors/dist" ]]; then
+  echo "==> Installing MacTahoe-cursors and MacTahoe-dark-cursors to $DEST_DIR ..."
+  for suffix in "" "-dark"; do
+    CUR_DEST="$DEST_DIR/MacTahoe${suffix}-cursors"
+    rm -rf "$CUR_DEST"
+    mkdir -p "$CUR_DEST"
+    cp -a "$SOURCE_DIR/cursors/dist${suffix}/." "$CUR_DEST/"
+    if [[ -d "$SOURCE_DIR/cursors/src/scalable" ]]; then
+      cp -a "$SOURCE_DIR/cursors/src/scalable" "$CUR_DEST/cursors_scalable"
+      if [[ -f "$SOURCE_DIR/cursors/src/cursorSVG" ]]; then
+        while IFS= read -r svgid; do
+          [[ -z "$svgid" ]] && continue
+          if [[ -f "$SOURCE_DIR/cursors/src/svg${suffix}/${svgid}.svg" && -d "$CUR_DEST/cursors_scalable/${svgid}" ]]; then
+            cp -f "$SOURCE_DIR/cursors/src/svg${suffix}/${svgid}.svg" "$CUR_DEST/cursors_scalable/${svgid}/"
+          fi
+        done < "$SOURCE_DIR/cursors/src/cursorSVG"
+      fi
+      [[ -d "$CUR_DEST/cursors_scalable/progress" ]] && cp -f "$SOURCE_DIR/cursors/src/svg${suffix}/progress"*.svg "$CUR_DEST/cursors_scalable/progress/" 2>/dev/null || true
+      [[ -d "$CUR_DEST/cursors_scalable/wait" ]] && cp -f "$SOURCE_DIR/cursors/src/svg${suffix}/wait"*.svg "$CUR_DEST/cursors_scalable/wait/" 2>/dev/null || true
+    fi
+  done
+fi
+
 echo "==> Generating MacTahoe-Glass-Light & MacTahoe-Glass-Dark translucent monochromatic icons ..."
 python3 "$GLASS_SCRIPT" "$DEST_DIR"
 
@@ -90,4 +114,4 @@ if [[ "$EUID" -ne 0 ]]; then
   pkill -f '^cosmic-panel-button' 2>/dev/null || true
 fi
 
-echo "Done! Installed MacTahoe, MacTahoe-light, MacTahoe-dark, MacTahoe-Glass-Light, and MacTahoe-Glass-Dark in $DEST_DIR."
+echo "Done! Installed MacTahoe icons, cursors, and Light/Dark Glass variants in $DEST_DIR."

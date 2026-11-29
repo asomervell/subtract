@@ -42,9 +42,10 @@ cp -a "$ROOT/generated/layout/$LAYOUT_ID/." "$STAGE/usr/share/cosmic-layouts/$LA
 # 4. Defaults for newly created user accounts
 cp -a "$ROOT/generated/cosmic/." "$STAGE/etc/skel/.config/cosmic/"
 
-# 5. Prepend /usr/share/subtract to XDG_DATA_DIRS so COSMIC picks up Subtract defaults first
+# 5. Prepend /usr/share/subtract to XDG_DATA_DIRS & default cursor theme
 cat > "$STAGE/etc/environment.d/90-${PKG_NAME}.conf" <<EOF
 XDG_DATA_DIRS=/usr/share/${PKG_NAME}:/usr/local/share:/usr/share
+XCURSOR_THEME=MacTahoe-dark-cursors
 EOF
 chmod 0644 "$STAGE/etc/environment.d/90-${PKG_NAME}.conf"
 
@@ -53,6 +54,7 @@ install -m 0755 "$ROOT/bin/${PKG_NAME}-apply" "$STAGE/usr/bin/${PKG_NAME}-apply"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-revert" "$STAGE/usr/bin/${PKG_NAME}-revert"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-hidpi" "$STAGE/usr/bin/${PKG_NAME}-hidpi"
 install -m 0755 "$ROOT/bin/${PKG_NAME}-icons-install" "$STAGE/usr/bin/${PKG_NAME}-icons-install"
+install -m 0755 "$ROOT/bin/${PKG_NAME}-gtk-install" "$STAGE/usr/bin/${PKG_NAME}-gtk-install"
 install -m 0755 "$ROOT/scripts/mactahoe_glass.py" "$STAGE/usr/share/${PKG_NAME}/mactahoe_glass.py"
 
 # 6b. Login autostart helper to keep Parallels Retina displays locked to 1:1 @ 200%

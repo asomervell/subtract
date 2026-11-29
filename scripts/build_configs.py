@@ -468,6 +468,11 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "control_tint": "None",
         "text_tint": "None",
         "icon_theme": f'"{icon_theme}"',
+        "cursor_theme": (
+            f'Some("{cfg["cursors"][mode_key]}")'
+            if cfg.get("cursors", {}).get(mode_key)
+            else "None"
+        ),
         "font": ron_font(typo["ui_font"]),
         "mono_font": ron_font(typo["mono_font"]),
         "background": ron_container(
@@ -658,6 +663,11 @@ def build_builder_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "frosted_maximized_apps": "true" if frosted["maximized_apps"] else "false",
         "alpha_map": ron_alpha_map(),
         "icon_theme": f'"{icon_theme}"',
+        "cursor_theme": (
+            f'Some("{cfg["cursors"][mode_key]}")'
+            if cfg.get("cursors", {}).get(mode_key)
+            else "None"
+        ),
         "font": ron_font(typo["ui_font"]),
         "mono_font": ron_font(typo["mono_font"]),
     }
@@ -690,13 +700,15 @@ def write_panel_configs(base_dir: Path, cfg: dict[str, Any], layout_mode: bool =
             "(\n    wait_time: 1000,\n    transition_time: 180,\n    handle_size: 4,\n    unhide_delay: 150,\n)\n",
         )
         write_text(d / "autohover_delay_ms", "Some(400)\n")
-        write_text(d / "background", "ThemeDefault\n")
+        write_text(d / "background", f'{entry.get("background", "ThemeDefault")}\n')
         write_text(d / "exclusive_zone", "true\n")
         write_text(d / "expand_to_edges", ("true\n" if entry["expand_to_edges"] else "false\n"))
         write_text(d / "keyboard_interactivity", "OnDemand\n")
         write_text(d / "layer", "Top\n")
         write_text(d / "margin", f'{entry["margin"]}\n')
         write_text(d / "opacity", f'{entry["opacity"]:.2f}\n')
+        if "border_width" in entry:
+            write_text(d / "border_width", f'{entry["border_width"]:.1f}\n')
         write_text(d / "output", "All\n")
         write_text(d / "size", f'{entry["size"]}\n')
         write_text(d / "size_center", "None\n")
@@ -1240,6 +1252,7 @@ THEME_FIELD_ORDER = [
     "control_tint",
     "text_tint",
     "icon_theme",
+    "cursor_theme",
     "font",
     "mono_font",
 ]
@@ -1268,6 +1281,7 @@ BUILDER_FIELD_ORDER = [
     "frosted_maximized_apps",
     "alpha_map",
     "icon_theme",
+    "cursor_theme",
     "font",
     "mono_font",
 ]
