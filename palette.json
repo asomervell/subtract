@@ -39,7 +39,7 @@
       "radius_s": 12.0,
       "radius_m": 16.0,
       "radius_l": 22.0,
-      "radius_xl": 999.0
+      "radius_xl": 32.0
     },
     "spacing": {
       "space_none": 0,

@@ -725,6 +725,7 @@ def write_panel_configs(base_dir: Path, cfg: dict[str, Any], layout_mode: bool =
             write_text(d / "border_radius", f"{br if br is not None else 0}\n")
             write_text(d / "padding", f"{pad if pad is not None else 0}\n")
         else:
+            write_text(d / "border_radius", f"{br if br is not None else 0}\n")
             write_text(d / "border_radius_override", f"{ron_opt_int(br)}\n")
             write_text(d / "padding_override", f"{ron_opt_int(pad)}\n")
 

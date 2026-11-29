@@ -158,7 +158,9 @@ impl CornerStyle {
                 "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (10.0, 10.0, 10.0, 10.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (20.0, 20.0, 20.0, 20.0),\n    radius_xl: (28.0, 28.0, 28.0, 28.0),\n)"
             }
             Self::TahoePill => {
-                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (22.0, 22.0, 22.0, 22.0),\n    radius_xl: (999.0, 999.0, 999.0, 999.0),\n)"
+                // Keep radius_xl <= 32.0: cosmic-panel passes corner_radii to
+                // cosmic_corner_radius_layer_v1, which aborts with Protocol error 1 on >255 (e.g. 999.0).
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (22.0, 22.0, 22.0, 22.0),\n    radius_xl: (32.0, 32.0, 32.0, 32.0),\n)"
             }
         }
     }
@@ -175,7 +177,7 @@ impl CornerStyle {
             num_str.parse::<f32>().ok()
         };
         if let Some(xl) = parse_field("radius_xl:") {
-            if xl >= 100.0 {
+            if xl >= 30.0 {
                 return Self::TahoePill;
             }
         }
