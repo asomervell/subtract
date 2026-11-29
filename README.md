@@ -51,6 +51,20 @@ For a 2× Retina client, use `--remote --scale=2 --geometry=3024x1850` for a
 
 Run `subtract-doctor` after installation. `subtract-apps --repair` removes orphan
 dock pins or uses an already installed browser instead of pinning missing Chrome.
+
+### AWS first-boot setup
+
+Paste [the EC2 user-data example](examples/aws-user-data.sh) into **Advanced details
+→ User data** when launching an Ubuntu instance. It installs Subtract and the remote
+desktop as `ubuntu` during the first boot. Use `cloud-init status --wait` to check
+completion; AWS reachability checks can pass before installation finishes. Logs are
+in `/var/log/cloud-init-output.log`, and success creates
+`/var/lib/subtract-bootstrap.complete`.
+
+Choose an SSH key pair and restrict TCP 22 to your IP. Retrieve the generated VNC
+password over SSH, then use the tunnel shown in the remote desktop instructions.
+This bootstrap tracks the published installer; bake a tested AMI when you need
+faster or repeatable fleet launches.
 ```
 
 Your original `~/.config/cosmic` is automatically backed up on first apply (`~/.config/subtract-backups/initial`) and restored cleanly on revert. Removing the package (`sudo apt remove subtract`) restores all system-level defaults too.
