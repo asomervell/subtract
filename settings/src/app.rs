@@ -2,15 +2,10 @@ use crate::cosmic_io::{
     AutoHideMode, ClockPosition, CornerStyle, DensityOption, FrostedStrength, PanelSize,
     SubtractState, SurfaceLook, WindowControlsStyle,
 };
-use cosmic::app::context_drawer;
 use cosmic::iced::{Alignment, Background, Color, Length};
 use cosmic::prelude::*;
-use cosmic::widget::{self, about::About, button, icon, settings};
+use cosmic::widget::{self, button, icon, settings};
 use std::process::Command;
-
-const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-const APP_ICON: &[u8] =
-    include_bytes!("../resources/icons/hicolor/scalable/apps/com.subtract.Settings.svg");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -113,14 +108,11 @@ pub enum Message {
     ActionFinished(Result<String, String>),
     OpenCosmicSettings(&'static str),
     ReloadFromDisk,
-    ToggleAbout,
-    LaunchUrl(String),
 }
 
 pub struct SubtractSettings {
     core: cosmic::Core,
     active_page: Page,
-    about: About,
     state: SubtractState,
     icon_theme_labels: Vec<String>,
     frosted_labels: Vec<&'static str>,
@@ -155,13 +147,6 @@ impl cosmic::Application for SubtractSettings {
         core: cosmic::Core,
         _flags: Self::Flags,
     ) -> (Self, Task<cosmic::Action<Self::Message>>) {
-        let about = About::default()
-            .name("Subtract Settings")
-            .icon(icon::from_svg_bytes(APP_ICON))
-            .version(env!("CARGO_PKG_VERSION"))
-            .links([("Repository", REPOSITORY)])
-            .license(env!("CARGO_PKG_LICENSE"));
-
         let state = SubtractState::load();
         let icon_theme_labels = state.available_icon_themes.clone();
         let mut core = core;
@@ -173,7 +158,6 @@ impl cosmic::Application for SubtractSettings {
         let mut app = Self {
             core,
             active_page: Page::Appearance,
-            about,
             state,
             icon_theme_labels,
             frosted_labels: FrostedStrength::ALL.iter().map(|s| s.label()).collect(),
@@ -230,26 +214,6 @@ impl cosmic::Application for SubtractSettings {
             .push(minimize)
             .push(maximize);
         vec![group.into()]
-    }
-
-    fn header_end(&self) -> Vec<Element<'_, Self::Message>> {
-        vec![
-            widget::button::icon(icon::from_name("help-about-symbolic"))
-                .tooltip("About Subtract Settings")
-                .on_press(Message::ToggleAbout)
-                .into(),
-        ]
-    }
-
-    fn context_drawer(&self) -> Option<context_drawer::ContextDrawer<'_, Self::Message>> {
-        if !self.core.window.show_context {
-            return None;
-        }
-        Some(context_drawer::about(
-            &self.about,
-            |url| Message::LaunchUrl(url.to_string()),
-            Message::ToggleAbout,
-        ))
     }
 
     fn update(&mut self, message: Self::Message) -> Task<cosmic::Action<Self::Message>> {
@@ -504,12 +468,6 @@ impl cosmic::Application for SubtractSettings {
             Message::ReloadFromDisk => {
                 self.reload_state();
                 self.status_message = Some(("Reloaded live COSMIC configuration.".into(), false));
-            }
-            Message::ToggleAbout => {
-                self.core.window.show_context = !self.core.window.show_context;
-            }
-            Message::LaunchUrl(url) => {
-                let _ = Command::new("xdg-open").arg(url).spawn();
             }
         }
 
