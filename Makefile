@@ -7,10 +7,10 @@ deb: build
 	bash scripts/build_deb.sh
 
 apply: build
-	bash bin/clean-cosmic-apply
+	bash bin/subtract-apply
 
 revert:
-	bash bin/clean-cosmic-revert
+	bash bin/subtract-revert
 
 clean:
 	rm -rf generated build dist preview.html

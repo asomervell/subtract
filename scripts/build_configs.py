@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Generate schema-exact COSMIC 1.11.0 (Pop!_OS 26.04) configuration files,
-native COSMIC Theme Bundles, custom Layout preset, and an interactive HTML
-color + icon preview from palette.json.
+Subtract — Generate schema-exact COSMIC 1.11.0 (Pop!_OS 26.04) configuration
+files, native COSMIC Theme Bundles, custom Layout preset, and an interactive
+HTML color + icon preview from palette.json.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import html
 import json
-import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -62,7 +61,6 @@ def mix(c1: str, c2: str, t: float, alpha: int | None = None) -> str:
 
 
 def shift(c: str, delta: float, is_dark: bool, alpha: int | None = None) -> str:
-    """Shift lightness toward white (+delta) or black (-delta)."""
     target = "#FFFFFF" if delta >= 0 else "#000000"
     return mix(c, target, abs(delta), alpha=alpha)
 
@@ -75,10 +73,6 @@ def write_text(path: Path, content: str) -> None:
 # ---------------------------------------------------------------------------
 # RON formatting helpers
 # ---------------------------------------------------------------------------
-
-def ron_opt_str(val: str | None) -> str:
-    return "None" if val is None else f'Some("{val}")'
-
 
 def ron_opt_int(val: int | None) -> str:
     return "None" if val is None else f"Some({val})"
@@ -140,7 +134,7 @@ def ron_container(
 ) -> str:
     i = indent
     i2 = indent + "    "
-    comp_div = "#FFFFFF24" if is_dark else "#0000001F"
+    comp_div = "#FFFFFF20" if is_dark else "#00000018"
     comp = ron_component(
         base=comp_base,
         hover=comp_hover,
@@ -244,8 +238,8 @@ def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -
         neutrals = [
             "#000000FF",
             "#090A0BFF",
-            "#141517FF",
-            "#25282CFF",
+            "#151618FF",
+            "#26292DFF",
             "#3A3E45FF",
             "#545963FF",
             "#737884FF",
@@ -257,9 +251,9 @@ def ron_palette(name: str, p: dict[str, str], is_dark: bool, indent: str = "") -
     else:
         neutrals = [
             "#FFFFFFFF",
-            "#EAECEFFF",
-            "#D3D7DDFF",
-            "#B6BCC6FF",
+            "#ECEEF1FF",
+            "#D4D8DFFF",
+            "#B7BDC7FF",
             "#949BA7FF",
             "#717885FF",
             "#545A66FF",
@@ -323,8 +317,8 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     dest = with_alpha(p["destructive"], "FF")
     shade = p["shade"]
 
-    step = 0.10 if is_dark else -0.06
-    step2 = 0.18 if is_dark else -0.12
+    step = 0.09 if is_dark else -0.05
+    step2 = 0.17 if is_dark else -0.11
 
     comp_hover = shift(comp, step, is_dark)
     comp_pressed = shift(comp, step2, is_dark)
@@ -338,14 +332,14 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
     sec_pressed = shift(sec_comp, step2, is_dark)
 
     acc_hover = shift(acc, -0.10 if is_dark else 0.10, is_dark)
-    acc_pressed = shift(acc, -0.25 if is_dark else 0.22, is_dark)
+    acc_pressed = shift(acc, -0.24 if is_dark else 0.22, is_dark)
 
     succ_hover = shift(succ, -0.10 if is_dark else 0.10, is_dark)
-    succ_pressed = shift(succ, -0.25 if is_dark else 0.22, is_dark)
+    succ_pressed = shift(succ, -0.24 if is_dark else 0.22, is_dark)
     warn_hover = shift(warn, -0.10 if is_dark else 0.10, is_dark)
-    warn_pressed = shift(warn, -0.25 if is_dark else 0.22, is_dark)
+    warn_pressed = shift(warn, -0.24 if is_dark else 0.22, is_dark)
     dest_hover = shift(dest, -0.10 if is_dark else 0.10, is_dark)
-    dest_pressed = shift(dest, -0.25 if is_dark else 0.22, is_dark)
+    dest_pressed = shift(dest, -0.24 if is_dark else 0.22, is_dark)
 
     t_bg_a = frosted["transparent_bg_alpha"]
     t_comp_a = frosted["transparent_component_alpha"]
@@ -372,11 +366,11 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             disabled_border=with_alpha(base_col, "80"),
         )
 
-    btn_base = "#FFFFFF1F" if is_dark else "#00000014"
-    btn_hover = "#FFFFFF33" if is_dark else "#00000024"
-    btn_pressed = "#FFFFFF14" if is_dark else "#00000038"
+    btn_base = "#FFFFFF1A" if is_dark else "#00000012"
+    btn_hover = "#FFFFFF2B" if is_dark else "#00000020"
+    btn_pressed = "#FFFFFF12" if is_dark else "#00000033"
 
-    files: dict[str, str] = {
+    return {
         "name": f'"{name}"',
         "is_dark": "true" if is_dark else "false",
         "is_high_contrast": "false",
@@ -412,21 +406,21 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "transparent_background": ron_container(
             with_alpha(bg, t_bg_a),
             with_alpha(comp, t_comp_a),
-            with_alpha(comp_hover, "C8"),
-            with_alpha(comp_pressed, "CE"),
+            with_alpha(comp_hover, "C4"),
+            with_alpha(comp_pressed, "CC"),
             acc,
             text,
             border,
-            with_alpha(divider, "CE"),
+            with_alpha(divider, "C4"),
             small_w,
             is_dark,
-            disabled_alpha="61",
+            disabled_alpha="5C",
         ),
         "transparent_primary": ron_container(
-            with_alpha(pri, "D9"),
-            with_alpha(pri_comp, "E0"),
-            with_alpha(pri_hover, "E6"),
-            with_alpha(pri_pressed, "EB"),
+            with_alpha(pri, "CC"),
+            with_alpha(pri_comp, "D6"),
+            with_alpha(pri_hover, "DE"),
+            with_alpha(pri_pressed, "E6"),
             acc,
             text,
             border,
@@ -435,10 +429,10 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             is_dark,
         ),
         "transparent_secondary": ron_container(
-            with_alpha(sec, "E6"),
-            with_alpha(sec_comp, "EB"),
-            with_alpha(sec_hover, "F0"),
-            with_alpha(sec_pressed, "F5"),
+            with_alpha(sec, "DE"),
+            with_alpha(sec_comp, "E6"),
+            with_alpha(sec_hover, "EC"),
+            with_alpha(sec_pressed, "F2"),
             acc,
             text,
             border,
@@ -453,9 +447,9 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             selected=btn_hover,
             selected_text=acc,
             focus=acc,
-            divider="#FFFFFF24" if is_dark else "#0000001F",
+            divider="#FFFFFF20" if is_dark else "#00000018",
             on=text,
-            disabled="#FFFFFF10" if is_dark else "#0000000A",
+            disabled="#FFFFFF0E" if is_dark else "#0000000A",
             on_disabled=with_alpha(text, "80"),
             border=border,
             disabled_border=with_alpha(border, "80"),
@@ -523,7 +517,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             selected=btn_base,
             selected_text=acc,
             focus=acc,
-            divider="#FFFFFF24" if is_dark else "#0000001F",
+            divider="#FFFFFF20" if is_dark else "#00000018",
             on=text,
             disabled="#00000000",
             on_disabled=with_alpha(text, "80"),
@@ -551,7 +545,6 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "warning_button": make_status(warn, warn_hover, warn_pressed, is_btn=True),
         "destructive_button": make_status(dest, dest_hover, dest_pressed, is_btn=True),
     }
-    return files
 
 
 def build_builder_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
@@ -675,12 +668,12 @@ SAMPLE_ICONS = [
 CANDIDATE_THEMES = [
     ("Cosmic", "Pop!_OS Stock Default"),
     ("Adwaita", "GNOME Clean Minimal (installed)"),
+    ("elementary", "elementary OS — soft macOS-inspired polish (apt: elementary-icon-theme)"),
+    ("Papirus-Dark", "Papirus Dark — flat, clean, wide app coverage (apt: papirus-icon-theme)"),
+    ("Papirus", "Papirus Light (apt: papirus-icon-theme)"),
     ("breeze-dark", "KDE Breeze Dark (installed)"),
     ("breeze", "KDE Breeze Light (installed)"),
     ("Pop", "Legacy Pop Icons (installed)"),
-    ("Papirus-Dark", "Papirus Dark (via apt: papirus-icon-theme)"),
-    ("Papirus", "Papirus Light (via apt: papirus-icon-theme)"),
-    ("elementary", "elementary OS (via apt: elementary-icon-theme)"),
 ]
 
 
@@ -696,6 +689,7 @@ def find_icon_svg(theme_dir: Path, filenames: list[str]) -> Path | None:
         "48x48/categories",
         "places/64",
         "places/48",
+        "apps/64",
         "apps/48",
         "categories/48",
         "categories/32",
@@ -719,13 +713,12 @@ def svg_data_uri(path: Path) -> str:
 
 
 def generate_preview_html(cfg: dict[str, Any]) -> None:
-    icon_rows = []
     icons_root = Path("/usr/share/icons")
+    theme_cards = []
     for theme_name, desc in CANDIDATE_THEMES:
         tdir = icons_root / theme_name
-        installed = tdir.is_dir()
-        cells = []
-        if installed:
+        if tdir.is_dir():
+            cells = []
             for label, candidates in SAMPLE_ICONS:
                 found = find_icon_svg(tdir, candidates)
                 if found:
@@ -739,35 +732,23 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
                         f'<div class="icon-cell missing"><div class="placeholder">—</div>'
                         f"<span>{html.escape(label)}</span></div>"
                     )
-        icon_rows.append(
-            {
-                "name": theme_name,
-                "desc": desc,
-                "installed": installed,
-                "cells_html": "".join(cells),
-            }
-        )
-
-    theme_cards = []
-    for row in icon_rows:
-        if row["installed"]:
             theme_cards.append(
                 f"""
                 <div class="theme-row">
                   <div class="theme-head">
-                    <div><strong>{html.escape(row["name"])}</strong> <span class="muted">{html.escape(row["desc"])}</span></div>
-                    <button class="pick-btn" onclick="selectIconTheme('{html.escape(row["name"])}')">Use this icon theme</button>
+                    <div><strong>{html.escape(theme_name)}</strong> <span class="muted">{html.escape(desc)}</span></div>
+                    <button class="pick-btn" onclick="selectIconTheme('{html.escape(theme_name)}')">Use this icon theme</button>
                   </div>
-                  <div class="icon-grid">{row["cells_html"]}</div>
+                  <div class="icon-grid">{"".join(cells)}</div>
                 </div>"""
             )
         else:
-            pkg = "papirus-icon-theme" if "Papirus" in row["name"] else "elementary-icon-theme"
+            pkg = "papirus-icon-theme" if "Papirus" in theme_name else "elementary-icon-theme"
             theme_cards.append(
                 f"""
                 <div class="theme-row not-installed">
                   <div class="theme-head">
-                    <div><strong>{html.escape(row["name"])}</strong> <span class="muted">{html.escape(row["desc"])}</span></div>
+                    <div><strong>{html.escape(theme_name)}</strong> <span class="muted">{html.escape(desc)}</span></div>
                     <code>sudo apt install {pkg} && make build</code>
                   </div>
                 </div>"""
@@ -780,125 +761,119 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>clean-cosmic — Interactive Palette &amp; Icon Preview</title>
+  <title>Subtract — Palette, Glass &amp; Icon Preview</title>
   <style>
-    :root {{
-      --bg: {cfg["dark"]["bg"]};
-      --primary: {cfg["dark"]["primary"]};
-      --secondary: {cfg["dark"]["secondary"]};
-      --text: {cfg["dark"]["text"]};
-      --muted: {cfg["dark"]["text_muted"]};
-      --accent: {cfg["dark"]["accent"]};
-      --accent-on: {cfg["dark"]["accent_on"]};
-      --divider: {cfg["dark"]["divider"]};
-    }}
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
-      font-family: Inter, system-ui, -apple-system, sans-serif;
-      background: #0d0e10;
-      color: #ededef;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      background: #0c0d0f;
+      color: #f2f3f5;
       padding: 28px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
     }}
-    h1, h2, h3 {{ margin: 0 0 12px; font-weight: 600; letter-spacing: -0.02em; }}
-    .wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 28px; }}
+    h1, h2 {{ margin: 0 0 10px; font-weight: 500; letter-spacing: -0.025em; }}
+    .wrap {{ max-width: 1120px; margin: 0 auto; display: grid; gap: 26px; }}
     .card {{
-      background: #16181b;
-      border: 1px solid #2a2d33;
-      border-radius: 14px;
-      padding: 22px;
+      background: #15171a;
+      border: 1px solid #26292f;
+      border-radius: 16px;
+      padding: 24px;
     }}
-    .muted {{ color: #9a9ea6; font-size: 0.9rem; }}
+    .muted {{ color: #989da6; font-size: 0.9rem; }}
     .desktop-stage {{
       position: relative;
-      height: 360px;
-      border-radius: 14px;
+      height: 380px;
+      border-radius: 16px;
       overflow: hidden;
       background:
-        radial-gradient(circle at 20% 25%, #3d4856 0%, transparent 55%),
-        radial-gradient(circle at 80% 70%, #2c313c 0%, transparent 50%),
-        linear-gradient(135deg, #1b2028 0%, #0e1014 100%);
+        radial-gradient(circle at 22% 28%, #4b5a6e 0%, transparent 52%),
+        radial-gradient(circle at 78% 72%, #353c49 0%, transparent 50%),
+        linear-gradient(140deg, #1d222b 0%, #0d0f13 100%);
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      border: 1px solid #2a2d33;
+      border: 1px solid rgba(255,255,255,0.08);
     }}
     .top-bar {{
       height: 28px;
-      padding: 0 12px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 12px;
-      backdrop-filter: blur(22px) saturate(135%);
-      -webkit-backdrop-filter: blur(22px) saturate(135%);
-      border-bottom: 1px solid rgba(255,255,255,0.06);
+      font-weight: 500;
+      backdrop-filter: blur(28px) saturate(145%);
+      -webkit-backdrop-filter: blur(28px) saturate(145%);
+      border-bottom: 1px solid rgba(255,255,255,0.07);
     }}
     .window-mock {{
-      width: 460px;
+      width: 480px;
       margin: auto;
-      border-radius: 10px;
+      border-radius: 12px;
       overflow: hidden;
-      backdrop-filter: blur(24px) saturate(135%);
-      -webkit-backdrop-filter: blur(24px) saturate(135%);
-      box-shadow: 0 22px 50px rgba(0,0,0,0.45);
-      border: 1px solid rgba(255,255,255,0.09);
+      backdrop-filter: blur(32px) saturate(145%);
+      -webkit-backdrop-filter: blur(32px) saturate(145%);
+      box-shadow: 0 28px 64px rgba(0,0,0,0.48);
+      border: 1px solid rgba(255,255,255,0.11);
     }}
     .win-header {{
       height: 34px;
-      padding: 0 12px;
+      padding: 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       font-size: 12.5px;
       font-weight: 500;
-      border-bottom: 1px solid var(--divider);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
     }}
     .win-body {{
-      padding: 16px;
+      padding: 18px;
       display: grid;
       gap: 12px;
     }}
     .btn-row {{ display: flex; gap: 8px; }}
     .mock-btn {{
-      padding: 6px 12px;
-      border-radius: 6px;
+      padding: 6px 13px;
+      border-radius: 8px;
       font-size: 12.5px;
+      font-weight: 500;
       border: 1px solid transparent;
       cursor: default;
     }}
     .dock-mock {{
       align-self: center;
-      margin-bottom: 8px;
-      padding: 6px 10px;
-      border-radius: 14px;
+      margin-bottom: 10px;
+      padding: 7px 12px;
+      border-radius: 16px;
       display: flex;
       gap: 10px;
-      backdrop-filter: blur(24px) saturate(140%);
-      -webkit-backdrop-filter: blur(24px) saturate(140%);
-      border: 1px solid rgba(255,255,255,0.09);
+      backdrop-filter: blur(32px) saturate(150%);
+      -webkit-backdrop-filter: blur(32px) saturate(150%);
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 12px 32px rgba(0,0,0,0.38);
     }}
     .dock-dot {{
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      background: rgba(255,255,255,0.12);
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: rgba(255,255,255,0.14);
     }}
     .controls {{
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-      gap: 12px;
+      gap: 10px;
       margin-top: 16px;
     }}
     .picker {{
       display: flex;
       align-items: center;
       justify-content: space-between;
-      background: #1d2024;
-      padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid #2d3138;
+      background: #1c1f24;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid #2b2f37;
       font-size: 12.5px;
     }}
     .picker input[type="color"] {{
@@ -910,20 +885,21 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     }}
     .mode-tabs {{ display: flex; gap: 8px; margin-bottom: 14px; }}
     .tab, .pick-btn {{
-      background: #23272d;
-      color: #ededef;
-      border: 1px solid #343942;
-      padding: 6px 12px;
-      border-radius: 7px;
+      background: #22262c;
+      color: #f2f3f5;
+      border: 1px solid #333842;
+      padding: 6px 13px;
+      border-radius: 8px;
       cursor: pointer;
       font-size: 13px;
+      font-weight: 500;
     }}
-    .tab.active {{ background: #ededef; color: #111214; border-color: #ededef; }}
+    .tab.active {{ background: #f2f3f5; color: #111214; border-color: #f2f3f5; }}
     .theme-row {{
-      padding: 14px;
-      border-radius: 10px;
-      background: #1d2024;
-      border: 1px solid #2b2f36;
+      padding: 15px;
+      border-radius: 12px;
+      background: #1b1e23;
+      border: 1px solid #292d35;
       margin-top: 12px;
     }}
     .theme-row.not-installed {{ opacity: 0.72; }}
@@ -946,7 +922,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       align-items: center;
       gap: 6px;
       padding: 10px 6px;
-      border-radius: 8px;
+      border-radius: 9px;
       background: rgba(255,255,255,0.03);
       font-size: 11.5px;
       color: #b7bcc5;
@@ -954,9 +930,9 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     .icon-cell img {{ width: 38px; height: 38px; object-fit: contain; }}
     .placeholder {{ width: 38px; height: 38px; display: grid; place-items: center; color: #555; }}
     pre {{
-      background: #0f1114;
-      border: 1px solid #262a31;
-      border-radius: 10px;
+      background: #0e1013;
+      border: 1px solid #242830;
+      border-radius: 12px;
       padding: 14px;
       overflow-x: auto;
       font-family: "JetBrains Mono", monospace;
@@ -967,16 +943,16 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
 <body>
   <div class="wrap">
     <div class="card">
-      <h1>clean-cosmic — Live Palette &amp; Frosted Glass Playground</h1>
-      <p class="muted">Adjust your Dark / Light hex colors below to preview the frosted desktop feel, then copy the JSON block (or paste your hex colors into chat) to regenerate all COSMIC configs and rebuild the <code>.deb</code>.</p>
+      <h1>Subtract — Translucent Glass &amp; Palette Playground</h1>
+      <p class="muted">Minimal macOS-like polish, ultra-clean typography, pointer-first floating windows, distraction-free glass. Plug your own Dark / Light hex colors in below and copy the JSON back into <code>palette.json</code>.</p>
       <div class="mode-tabs">
-        <button id="tab-dark" class="tab active" onclick="setMode('dark')">Dark Mode</button>
-        <button id="tab-light" class="tab" onclick="setMode('light')">Light Mode</button>
+        <button id="tab-dark" class="tab active" onclick="setMode('dark')">Subtract Dark</button>
+        <button id="tab-light" class="tab" onclick="setMode('light')">Subtract Light</button>
       </div>
       <div class="desktop-stage" id="stage">
         <div class="top-bar" id="top-bar">
           <span>Workspaces</span>
-          <span>Sat Nov 28 · 4:55 PM</span>
+          <span>Sat Nov 28 · 5:00 PM</span>
           <span>Wi-Fi · Vol · 100%</span>
         </div>
         <div class="window-mock" id="win">
@@ -985,8 +961,8 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
             <span>─  □  ✕</span>
           </div>
           <div class="win-body">
-            <div style="font-size:13.5px;font-weight:500;">Floating, Frosted, Zero Clutter</div>
-            <div id="win-muted" style="font-size:12.5px;">No thick active-window border. Compact headerbar. Inter + JetBrains Mono.</div>
+            <div style="font-size:14px;font-weight:500;">Subtract</div>
+            <div id="win-muted" style="font-size:12.5px;">Zero thick borders · Compact titlebar · Translucent frosted glass · Pointer-friendly floating defaults.</div>
             <div class="btn-row">
               <div class="mock-btn" id="btn-accent">Primary Action</div>
               <div class="mock-btn" id="btn-sec">Secondary</div>
@@ -1005,14 +981,14 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     </div>
 
     <div class="card">
-      <h2>Icon Themes Comparison</h2>
-      <p class="muted">Live SVGs loaded straight from <code>/usr/share/icons</code> on this machine. Click any installed theme to update the JSON snippet below, or install <code>papirus-icon-theme</code> / <code>elementary-icon-theme</code> via apt and re-run <code>make build</code> to preview them here too.</p>
+      <h2>Icon Theme Comparison</h2>
+      <p class="muted">Real SVGs from <code>/usr/share/icons</code>. Install <code>elementary-icon-theme</code> or <code>papirus-icon-theme</code> (or install the Subtract <code>.deb</code>) and re-run <code>make build</code> to inspect them side-by-side here.</p>
       {"".join(theme_cards)}
     </div>
 
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-        <h2>Current Palette Snippet (<code>palette.json</code>)</h2>
+        <h2>Palette Snippet (<code>palette.json</code>)</h2>
         <button class="pick-btn" onclick="copyPalette()">Copy JSON</button>
       </div>
       <pre id="json-out"></pre>
@@ -1023,7 +999,7 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
     const cfg = {palette_json_str};
     let mode = 'dark';
     const fields = [
-      ['bg', 'Window BG'],
+      ['bg', 'Glass BG'],
       ['primary', 'Primary Surface'],
       ['secondary', 'Secondary Surface'],
       ['component', 'Control / Card'],
@@ -1048,16 +1024,16 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       document.getElementById('tab-dark').classList.toggle('active', mode === 'dark');
       document.getElementById('tab-light').classList.toggle('active', mode === 'light');
       const bar = document.getElementById('top-bar');
-      bar.style.background = hexToRgba(p.bg, 0.72);
+      bar.style.background = hexToRgba(p.bg, 0.68);
       bar.style.color = p.text;
 
       const win = document.getElementById('win');
-      win.style.background = hexToRgba(p.bg, 0.74);
+      win.style.background = hexToRgba(p.bg, 0.68);
       win.style.color = p.text;
       win.style.borderColor = hexToRgba(p.border, 0.35);
 
       const hdr = document.getElementById('win-header');
-      hdr.style.background = hexToRgba(p.primary, 0.78);
+      hdr.style.background = hexToRgba(p.primary, 0.72);
       hdr.style.borderBottomColor = p.divider;
 
       document.getElementById('win-muted').style.color = p.text_muted;
@@ -1067,12 +1043,12 @@ def generate_preview_html(cfg: dict[str, Any]) -> None:
       btnAcc.style.color = p.accent_on;
 
       const btnSec = document.getElementById('btn-sec');
-      btnSec.style.background = hexToRgba(p.component, 0.85);
+      btnSec.style.background = hexToRgba(p.component, 0.80);
       btnSec.style.color = p.text;
       btnSec.style.borderColor = p.divider;
 
       const dock = document.getElementById('dock');
-      dock.style.background = hexToRgba(p.bg, 0.72);
+      dock.style.background = hexToRgba(p.bg, 0.66);
       dock.style.borderColor = hexToRgba(p.border, 0.35);
 
       const ctrl = document.getElementById('controls');
@@ -1200,10 +1176,10 @@ def main() -> None:
     write_text(COSMIC_DIR / "com.system76.CosmicTheme.Mode/v1/is_dark", f"{str(mode['is_dark']).lower()}\n")
     write_text(COSMIC_DIR / "com.system76.CosmicTheme.Mode/v1/auto_switch", f"{str(mode['auto_switch']).lower()}\n")
 
-    # 2. CosmicTheme.Dark & Light (v2) + Builders (v2) + Native Theme Bundles
+    # 2. CosmicTheme.Dark & Light (v2) + Builders (v2) + Native Theme Bundles + Wallpapers
     for is_dark, mode_dir, slug in [
-        (True, "Dark", "clean-dark"),
-        (False, "Light", "clean-light"),
+        (True, "Dark", "subtract-dark"),
+        (False, "Light", "subtract-light"),
     ]:
         t_dict = build_theme_dict(cfg, is_dark=is_dark)
         b_dict = build_builder_dict(cfg, is_dark=is_dark)
@@ -1213,24 +1189,6 @@ def main() -> None:
         for k, v in b_dict.items():
             write_text(COSMIC_DIR / f"com.system76.CosmicTheme.{mode_dir}.Builder/v2/{k}", v + "\n")
 
-        # Native COSMIC Theme Bundle (appears inside COSMIC Settings -> Appearance)
-        bundle_prefix = f"com.system76.CosmicThemeBundle.{slug}"
-        write_text(
-            BUNDLES_DIR / f"{bundle_prefix}.Package/v1/package_id",
-            f'"{bundle_prefix}"\n',
-        )
-        write_text(
-            BUNDLES_DIR / f"{bundle_prefix}.Package/v1/version",
-            f'"{cfg["meta"]["version"]}"\n',
-        )
-        write_text(
-            BUNDLES_DIR / f"{bundle_prefix}.Theme/v2/base",
-            ron_struct_from_dict(t_dict, THEME_FIELD_ORDER),
-        )
-        write_text(
-            BUNDLES_DIR / f"{bundle_prefix}.Builder/v2/base",
-            ron_struct_from_dict(b_dict, BUILDER_FIELD_ORDER),
-        )
         wp = cfg["dark" if is_dark else "light"]["wallpaper"]
         bg_ron = (
             "(\n"
@@ -1244,15 +1202,47 @@ def main() -> None:
             "    sampling_method: Alphanumeric,\n"
             ")\n"
         )
+        write_text(COSMIC_DIR / f"com.system76.CosmicBackground.{mode_dir}/v1/all", bg_ron)
+        if is_dark == mode["is_dark"]:
+            write_text(COSMIC_DIR / "com.system76.CosmicBackground/v1/all", bg_ron)
+
+        bundle_prefix = f"com.system76.CosmicThemeBundle.{slug}"
+        write_text(BUNDLES_DIR / f"{bundle_prefix}.Package/v1/package_id", f'"{bundle_prefix}"\n')
+        write_text(BUNDLES_DIR / f"{bundle_prefix}.Package/v1/version", f'"{cfg["meta"]["version"]}"\n')
+        write_text(
+            BUNDLES_DIR / f"{bundle_prefix}.Theme/v2/base",
+            ron_struct_from_dict(t_dict, THEME_FIELD_ORDER),
+        )
+        write_text(
+            BUNDLES_DIR / f"{bundle_prefix}.Builder/v2/base",
+            ron_struct_from_dict(b_dict, BUILDER_FIELD_ORDER),
+        )
         write_text(BUNDLES_DIR / f"{bundle_prefix}.Background/v1/all", bg_ron)
 
-    # 3. CosmicComp (Floating by default, no thick active hint)
+    # 3. CosmicComp (Pointer-first floating defaults + macOS-like touchpad)
     wm = cfg["window_management"]
     write_text(COSMIC_DIR / "com.system76.CosmicComp/v1/autotile", f"{str(wm['autotile']).lower()}\n")
     write_text(COSMIC_DIR / "com.system76.CosmicComp/v1/active_hint", f"{str(wm['active_hint']).lower()}\n")
+    write_text(
+        COSMIC_DIR / "com.system76.CosmicComp/v1/focus_follows_cursor",
+        f"{str(wm['focus_follows_cursor']).lower()}\n",
+    )
+    write_text(
+        COSMIC_DIR / "com.system76.CosmicComp/v1/cursor_follows_focus",
+        f"{str(wm['cursor_follows_focus']).lower()}\n",
+    )
     write_text(COSMIC_DIR / "com.system76.CosmicComp/v1/edge_snap_threshold", f"{wm['edge_snap_threshold']}\n")
 
-    # 4. CosmicTk (Compact headerbars, Standard spacing, Global GTK/Qt theming)
+    tp = cfg["touchpad"]
+    click_m = "Some(Clickfinger)" if tp["clickfinger"] else "Some(ButtonAreas)"
+    nat_s = "Some(true)" if tp["natural_scroll"] else "Some(false)"
+    tap_e = "true" if tp["tap_to_click"] else "false"
+    write_text(
+        COSMIC_DIR / "com.system76.CosmicComp/v1/input_touchpad",
+        f"(state:Enabled,click_method:{click_m},scroll_config:Some((method:Some(TwoFinger),natural_scroll:{nat_s},scroll_button:None,scroll_factor:None)),tap_config:Some((enabled:{tap_e},button_map:Some(LeftRightMiddle),drag:true,drag_lock:false)))\n",
+    )
+
+    # 4. CosmicTk (Compact titlebars, pointer-friendly min/max buttons, standard spacing)
     write_text(COSMIC_DIR / "com.system76.CosmicTk/v1/header_size", f"{wm['header_size']}\n")
     write_text(COSMIC_DIR / "com.system76.CosmicTk/v1/interface_density", f"{wm['interface_density']}\n")
     write_text(COSMIC_DIR / "com.system76.CosmicTk/v1/show_minimize", f"{str(wm['show_minimize']).lower()}\n")
@@ -1262,7 +1252,11 @@ def main() -> None:
         f"{str(wm['apply_theme_global']).lower()}\n",
     )
 
-    # 5. Panel & Dock configs + Custom Layout preset
+    # 5. Curated minimal Dock favorites
+    favs = "[\n" + "".join(f'    "{app}",\n' for app in cfg["dock_favorites"]) + "]\n"
+    write_text(COSMIC_DIR / "com.system76.CosmicAppList/v1/favorites", favs)
+
+    # 6. Panel & Dock configs + Custom Layout preset
     write_panel_configs(COSMIC_DIR, cfg, layout_mode=False)
 
     layout_slug = cfg["meta"]["layout_id"]
@@ -1272,16 +1266,15 @@ def main() -> None:
         f'id 10\nname en="{cfg["meta"]["layout_name"]}"\n',
     )
     write_panel_configs(layout_root, cfg, layout_mode=True)
-    # Reuse stock layout icon if available so COSMIC Settings renders a thumbnail
     stock_icon = Path("/usr/share/cosmic-layouts/top-panel-and-bottom-dock/icon.png")
     if stock_icon.is_file():
         shutil.copy2(stock_icon, layout_root / "icon.png")
 
-    # 6. Interactive visual preview
+    # 7. Interactive visual preview
     generate_preview_html(cfg)
-    print(f"Generated COSMIC configs in {COSMIC_DIR}")
-    print(f"Generated Theme Bundles in {BUNDLES_DIR}")
-    print(f"Generated Layout preset in {layout_root}")
+    print(f"Generated Subtract COSMIC configs in {COSMIC_DIR}")
+    print(f"Generated Subtract Theme Bundles in {BUNDLES_DIR}")
+    print(f"Generated Subtract Layout preset in {layout_root}")
     print(f"Generated interactive preview at {PREVIEW_PATH}")
 
 

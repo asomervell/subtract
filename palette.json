@@ -1,11 +1,11 @@
 {
   "meta": {
-    "package_name": "clean-cosmic",
+    "package_name": "subtract",
     "version": "0.1.0",
-    "dark_theme_name": "Clean Dark",
-    "light_theme_name": "Clean Light",
-    "layout_id": "clean-minimal",
-    "layout_name": "Clean Minimal (Slim Top Bar + Floating Dock)"
+    "dark_theme_name": "Subtract Dark",
+    "light_theme_name": "Subtract Light",
+    "layout_id": "subtract-glass",
+    "layout_name": "Subtract (Translucent Menu Bar + Floating Dock)"
   },
   "default_mode": {
     "is_dark": true,
@@ -20,25 +20,25 @@
     "light": "Adwaita"
   },
   "frosted": {
-    "strength": "High",
+    "strength": "High2",
     "windows": true,
     "system_interface": true,
     "panel": true,
     "applets": true,
     "maximized_apps": false,
-    "transparent_bg_alpha": "B8",
-    "transparent_component_alpha": "BD"
+    "transparent_bg_alpha": "AD",
+    "transparent_component_alpha": "B8"
   },
   "geometry": {
     "active_hint_px": 0,
     "gaps": [0, 8],
     "corner_radii": {
       "radius_0": 0.0,
-      "radius_xs": 4.0,
-      "radius_s": 6.0,
-      "radius_m": 10.0,
-      "radius_l": 14.0,
-      "radius_xl": 18.0
+      "radius_xs": 5.0,
+      "radius_s": 8.0,
+      "radius_m": 12.0,
+      "radius_l": 16.0,
+      "radius_xl": 22.0
     },
     "spacing": {
       "space_none": 0,
@@ -56,6 +56,8 @@
   "window_management": {
     "autotile": false,
     "active_hint": false,
+    "focus_follows_cursor": false,
+    "cursor_follows_focus": false,
     "edge_snap_threshold": 16,
     "header_size": "Compact",
     "interface_density": "Standard",
@@ -63,9 +65,21 @@
     "show_maximize": true,
     "apply_theme_global": true
   },
+  "touchpad": {
+    "natural_scroll": true,
+    "tap_to_click": true,
+    "clickfinger": true
+  },
+  "dock_favorites": [
+    "firefox",
+    "com.system76.CosmicFiles",
+    "com.system76.CosmicEdit",
+    "com.system76.CosmicTerm",
+    "com.system76.CosmicSettings"
+  ],
   "panel": {
     "size": "XS",
-    "opacity": 0.80,
+    "opacity": 0.74,
     "expand_to_edges": true,
     "anchor_gap": false,
     "margin": 0,
@@ -91,13 +105,13 @@
   },
   "dock": {
     "size": "S",
-    "opacity": 0.80,
+    "opacity": 0.72,
     "expand_to_edges": false,
     "anchor_gap": true,
-    "margin": 4,
-    "spacing": 2,
-    "padding_override": 4,
-    "border_radius_override": 14,
+    "margin": 6,
+    "spacing": 4,
+    "padding_override": 5,
+    "border_radius_override": 16,
     "autohide": "Never",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",
@@ -106,37 +120,37 @@
     ]
   },
   "dark": {
-    "bg": "#141517",
-    "primary": "#1C1E21",
-    "secondary": "#25282C",
-    "component": "#282B30",
-    "text": "#EDEDEF",
-    "text_muted": "#9A9EA6",
-    "divider": "#34383E",
-    "border": "#4A4F57",
-    "accent": "#D4D7DD",
+    "bg": "#151618",
+    "primary": "#1D1F22",
+    "secondary": "#26292D",
+    "component": "#2A2D32",
+    "text": "#F2F3F5",
+    "text_muted": "#989DA6",
+    "divider": "#32363C",
+    "border": "#484D56",
+    "accent": "#E2E5EB",
     "accent_on": "#111214",
-    "success": "#7BC49A",
-    "warning": "#D9B87A",
+    "success": "#78C298",
+    "warning": "#D8B67A",
     "destructive": "#D98282",
-    "shade": "#00000052",
+    "shade": "#00000059",
     "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-dark.png"
   },
   "light": {
-    "bg": "#E8EAED",
-    "primary": "#F3F4F6",
+    "bg": "#ECEEF1",
+    "primary": "#F5F6F8",
     "secondary": "#FFFFFF",
     "component": "#FFFFFF",
-    "text": "#141619",
-    "text_muted": "#5C616B",
-    "divider": "#D0D4DA",
-    "border": "#B8BEC7",
-    "accent": "#2B2F36",
+    "text": "#16181C",
+    "text_muted": "#5E636E",
+    "divider": "#D4D8DF",
+    "border": "#BCC2CC",
+    "accent": "#22252B",
     "accent_on": "#FFFFFF",
     "success": "#2D7A4F",
     "warning": "#9A6B1F",
     "destructive": "#A83B3B",
-    "shade": "#00000014",
+    "shade": "#00000018",
     "wallpaper": "/usr/share/backgrounds/cosmic/system76-still-peaks-light.png"
   }
 }

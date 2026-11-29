@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Apply clean-cosmic configs to the current user's ~/.config/cosmic
+# Apply Subtract configs to the current user's ~/.config/cosmic
 # Automatically backs up existing user config once before overwriting.
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 TARGET_DIR="$CONFIG_HOME/cosmic"
-BACKUP_ROOT="$CONFIG_HOME/clean-cosmic-backups"
+BACKUP_ROOT="$CONFIG_HOME/subtract-backups"
 
-# Locate source configs (installed .deb location or local repo checkout)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -d "/usr/share/clean-cosmic/cosmic" ]]; then
-  SRC_DIR="/usr/share/clean-cosmic/cosmic"
+if [[ -d "/usr/share/subtract/cosmic" ]]; then
+  SRC_DIR="/usr/share/subtract/cosmic"
 elif [[ -d "$SCRIPT_DIR/../generated/cosmic" ]]; then
   SRC_DIR="$SCRIPT_DIR/../generated/cosmic"
 else
-  echo "Error: Could not find clean-cosmic configs. Run 'make build' first." >&2
+  echo "Error: Could not find Subtract configs. Run 'make build' first." >&2
   exit 1
 fi
 
@@ -29,7 +28,7 @@ if [[ ! -d "$BACKUP_ROOT/initial" ]]; then
   fi
 fi
 
-echo "Applying clean-cosmic configs from $SRC_DIR -> $TARGET_DIR ..."
+echo "Applying Subtract configs from $SRC_DIR -> $TARGET_DIR ..."
 cp -a "$SRC_DIR/." "$TARGET_DIR/"
 
-echo "Done! COSMIC watches config files live; if panels or window headers don't refresh immediately, log out and back in."
+echo "Done! COSMIC reloads most settings live; log out and back in if panels or titlebars need a full refresh."
