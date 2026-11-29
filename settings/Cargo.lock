@@ -4725,7 +4725,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "subtract-settings"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "libcosmic",
  "tokio",
@@ -4733,7 +4733,7 @@ dependencies = [
 
 [[package]]
 name = "svg_fmt"
-version = "0.4.6"
+version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
 
@@ -5378,7 +5378,7 @@ dependencies = [
 
 [[package]]
 name = "wasmtimer"
-version = "0.4.6"
+version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c62b7f338e4397a45d054c15a2b36a93d57cccdda7be11a7d7b045d47b5e70ce"
 dependencies = [
