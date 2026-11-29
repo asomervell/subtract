@@ -43,7 +43,7 @@
       "radius_s": 12.0,
       "radius_m": 16.0,
       "radius_l": 22.0,
-      "radius_xl": 32.0
+      "radius_xl": 14.0
     },
     "spacing": {
       "space_none": 0,
@@ -78,7 +78,6 @@
   "dock_favorites": [
     "google-chrome",
     "com.system76.CosmicFiles",
-    "com.system76.CosmicEdit",
     "com.mitchellh.ghostty",
     "com.system76.CosmicSettings"
   ],
@@ -117,9 +116,9 @@
     "anchor_gap": true,
     "margin": 8,
     "spacing": 0,
-    "padding_override": 0,
-    "padding_overlap": 1.0,
-    "border_radius_override": 24,
+    "padding_override": 4,
+    "padding_overlap": 0.0,
+    "border_radius_override": 16,
     "border_width": 0.0,
     "autohide": "Always",
     "plugins_center": [

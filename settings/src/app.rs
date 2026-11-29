@@ -1007,7 +1007,7 @@ impl SubtractSettings {
                 )
                 .add(
                     settings::item::builder("Dock Corner Radius")
-                        .description("Pill roundness override (default: 24px)")
+                        .description("Concentric dock corner roundness (default: 16px)")
                         .control(
                             widget::row::with_capacity(2)
                                 .spacing(12)

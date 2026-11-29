@@ -1,0 +1,383 @@
+--- a/cosmic-app-list/src/app.rs	2026-11-20 13:07:26.000000000 -0800
++++ b/cosmic-app-list/src/app.rs	2026-11-28 21:43:36.492000509 -0800
+@@ -22,7 +22,7 @@
+ use cosmic::{
+     Apply, Element, Task, app,
+     applet::{
+-        Context, Size,
++        Context, PanelType, Size,
+         cosmic_panel_config::{PanelAnchor, PanelSize},
+     },
+     cosmic_config::{Config, CosmicConfigEntry},
+@@ -85,6 +85,7 @@
+     dot_radius: f32,
+     bar_size: f32,
+     padding: Padding,
++    tile_size: u16,
+ }
+ 
+ static DND_FAVORITES: u64 = u64::MAX;
+@@ -93,11 +94,6 @@
+     fn new(applet: &Context) -> Self {
+         let icon_size = applet.suggested_size(false).0;
+         let (major_padding, cross_padding) = applet.suggested_padding(false);
+-        let (h_padding, v_padding) = if applet.is_horizontal() {
+-            (major_padding as f32, cross_padding as f32)
+-        } else {
+-            (cross_padding as f32, major_padding as f32)
+-        };
+         let icon_spacing = applet.spacing as f32;
+ 
+         let (dot_radius, bar_size) = match applet.size {
+@@ -116,38 +112,36 @@
+                 }
+             }
+         };
++        let dot_slot = dot_radius * 2. + 1.;
++        let (h_padding, v_padding) = if matches!(applet.panel_type, PanelType::Dock) {
++            let sym_pad = ((icon_size as f32) * 0.11)
++                .round()
++                .clamp(dot_slot + 1.0, 8.0);
++            (sym_pad, sym_pad)
++        } else if applet.is_horizontal() {
++            (major_padding as f32, cross_padding as f32)
++        } else {
++            (cross_padding as f32, major_padding as f32)
++        };
+         let padding = match applet.anchor {
+-            PanelAnchor::Top => [
+-                v_padding - (dot_radius * 2. + 1.),
+-                h_padding,
+-                v_padding,
+-                h_padding,
+-            ],
+-            PanelAnchor::Bottom => [
+-                v_padding,
+-                h_padding,
+-                v_padding - (dot_radius * 2. + 1.),
+-                h_padding,
+-            ],
+-            PanelAnchor::Left => [
+-                v_padding,
+-                h_padding,
+-                v_padding,
+-                h_padding - (dot_radius * 2. + 1.),
+-            ],
+-            PanelAnchor::Right => [
+-                v_padding,
+-                h_padding - (dot_radius * 2. + 1.),
+-                v_padding,
+-                h_padding,
+-            ],
++            PanelAnchor::Top => [v_padding - dot_slot, h_padding, v_padding, h_padding],
++            PanelAnchor::Bottom => [v_padding, h_padding, v_padding - dot_slot, h_padding],
++            PanelAnchor::Left => [v_padding, h_padding, v_padding, h_padding - dot_slot],
++            PanelAnchor::Right => [v_padding, h_padding - dot_slot, v_padding, h_padding],
+         };
++        let major_pad = if applet.is_horizontal() {
++            h_padding
++        } else {
++            v_padding
++        };
++        let tile_size = icon_size + (major_pad.round() as u16) * 2;
+         AppletIconData {
+             icon_size,
+             icon_spacing,
+             dot_radius,
+             bar_size,
+             padding: padding.into(),
++            tile_size,
+         }
+     }
+ }
+@@ -292,7 +286,10 @@
+         let icon_button = button::custom(icon_wrapper)
+             .padding(app_icon.padding)
+             .selected(is_focused)
+-            .class(app_list_icon_style(is_focused));
++            .class(app_list_icon_style(
++                is_focused,
++                matches!(applet.panel_type, PanelType::Dock),
++            ));
+ 
+         let icon_button: Element<_> = if interaction_enabled {
+             mouse_area(
+@@ -574,10 +571,13 @@
+     }
+ }
+ 
+-fn app_list_icon_style(selected: bool) -> cosmic::theme::Button {
++fn app_list_icon_style(selected: bool, is_dock: bool) -> cosmic::theme::Button {
+     Button::Custom {
+         active: Box::new(move |focused, theme| {
+-            let a = button::Catalog::active(theme, focused, selected, &Button::AppletIcon);
++            let mut a = button::Catalog::active(theme, focused, selected, &Button::AppletIcon);
++            if is_dock {
++                a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++            }
+             button::Style {
+                 background: if selected {
+                     Some(Background::Color(
+@@ -590,11 +590,25 @@
+             }
+         }),
+         hovered: Box::new(move |focused, theme| {
+-            button::Catalog::hovered(theme, focused, selected, &Button::AppletIcon)
++            let mut a = button::Catalog::hovered(theme, focused, selected, &Button::AppletIcon);
++            if is_dock {
++                a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++            }
++            a
++        }),
++        disabled: Box::new(move |theme| {
++            let mut a = button::Catalog::disabled(theme, &Button::AppletIcon);
++            if is_dock {
++                a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++            }
++            a
+         }),
+-        disabled: Box::new(|theme| button::Catalog::disabled(theme, &Button::AppletIcon)),
+         pressed: Box::new(move |focused, theme| {
+-            button::Catalog::pressed(theme, focused, selected, &Button::AppletIcon)
++            let mut a = button::Catalog::pressed(theme, focused, selected, &Button::AppletIcon);
++            if is_dock {
++                a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++            }
++            a
+         }),
+     }
+ }
+@@ -1170,8 +1184,7 @@
+                 }
+             }
+             Message::DndEnter(x, y) => {
+-                let item_size = self.core.applet.suggested_size(false).0
+-                    + 2 * self.core.applet.suggested_padding(false).0;
++                let item_size = AppletIconData::new(&self.core.applet).tile_size;
+                 let pos_in_list = match self.core.applet.anchor {
+                     PanelAnchor::Top | PanelAnchor::Bottom => x as f32,
+                     PanelAnchor::Left | PanelAnchor::Right => y as f32,
+@@ -1192,8 +1205,7 @@
+                 }
+             }
+             Message::DndMotion(x, y) => {
+-                let item_size = self.core.applet.suggested_size(false).0
+-                    + 2 * self.core.applet.suggested_padding(false).0;
++                let item_size = AppletIconData::new(&self.core.applet).tile_size;
+                 let pos_in_list = match self.core.applet.anchor {
+                     PanelAnchor::Top | PanelAnchor::Bottom => x as f32,
+                     PanelAnchor::Left | PanelAnchor::Right => y as f32,
+@@ -1928,18 +1940,15 @@
+         }
+ 
+         let window_size = self.core.applet.suggested_bounds.as_ref();
++        let suggested_tile = app_icon.tile_size;
+         let max_num = if self.core.applet.is_horizontal() {
+-            let suggested_width = self.core.applet.suggested_size(false).0
+-                + self.core.applet.suggested_padding(false).0 * 2;
+             window_size
+                 .map(|w| w.width)
+-                .map_or(u32::MAX, |b| (b / suggested_width as f32) as u32) as usize
++                .map_or(u32::MAX, |b| (b / suggested_tile as f32) as u32) as usize
+         } else {
+-            let suggested_height = self.core.applet.suggested_size(false).1
+-                + self.core.applet.suggested_padding(false).0 * 2;
+             window_size
+                 .map(|w| w.height)
+-                .map_or(u32::MAX, |b| (b / suggested_height as f32) as u32) as usize
++                .map_or(u32::MAX, |b| (b / suggested_tile as f32) as u32) as usize
+         }
+         .max(4);
+         if max_num < favorites.len() + active.len() {
+--- a/cosmic-panel-button/src/lib.rs	2026-11-20 13:07:26.000000000 -0800
++++ b/cosmic-panel-button/src/lib.rs	2026-11-28 21:43:36.533000509 -0800
+@@ -7,13 +7,13 @@
+ use cosmic::{
+     Task, app,
+     applet::{
+-        Size,
++        PanelType, Size,
+         cosmic_panel_config::{PanelAnchor, PanelSize},
+     },
+     iced::widget::row,
+     iced::{self, Length},
+     surface,
+-    widget::{Id, autosize},
++    widget::{Id, autosize, button},
+ };
+ use cosmic_config::{Config, CosmicConfigEntry};
+ use std::{env, fs, process::Command, sync::LazyLock};
+@@ -47,18 +47,64 @@
+         &self,
+         icon: cosmic::widget::icon::Handle,
+     ) -> cosmic::widget::Button<'a, Message> {
+-        let theme = cosmic::theme::active();
+-        let theme = theme.cosmic();
+-
+-        let suggested = self.core.applet.suggested_size(icon.symbolic);
++        let is_dock = matches!(self.core.applet.panel_type, PanelType::Dock);
++        let suggested = self
++            .core
++            .applet
++            .suggested_size(if is_dock { false } else { icon.symbolic });
+         let (major_padding, applet_padding_minor_axis) =
+             self.core.applet.suggested_padding(icon.symbolic);
+-        let (horizontal_padding, vertical_padding) = if self.core.applet.is_horizontal() {
++        let (horizontal_padding, vertical_padding) = if is_dock {
++            let sym_pad = ((suggested.0 as f32) * 0.11).round().clamp(6.0, 8.0) as u16;
++            (sym_pad, sym_pad)
++        } else if self.core.applet.is_horizontal() {
+             (major_padding, applet_padding_minor_axis)
+         } else {
+             (applet_padding_minor_axis, major_padding)
+         };
+         let symbolic = icon.symbolic;
++        let btn_class = if is_dock {
++            cosmic::theme::Button::Custom {
++                active: Box::new(|focused, theme| {
++                    let mut a = button::Catalog::active(
++                        theme,
++                        focused,
++                        false,
++                        &cosmic::theme::Button::AppletIcon,
++                    );
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                hovered: Box::new(|focused, theme| {
++                    let mut a = button::Catalog::hovered(
++                        theme,
++                        focused,
++                        false,
++                        &cosmic::theme::Button::AppletIcon,
++                    );
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                disabled: Box::new(|theme| {
++                    let mut a =
++                        button::Catalog::disabled(theme, &cosmic::theme::Button::AppletIcon);
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                pressed: Box::new(|focused, theme| {
++                    let mut a = button::Catalog::pressed(
++                        theme,
++                        focused,
++                        false,
++                        &cosmic::theme::Button::AppletIcon,
++                    );
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++            }
++        } else {
++            cosmic::theme::Button::AppletIcon
++        };
+ 
+         cosmic::widget::button::custom(
+             cosmic::widget::layer_container(
+@@ -79,7 +125,7 @@
+         )
+         .width(Length::Fixed((suggested.0 + 2 * horizontal_padding) as f32))
+         .height(Length::Fixed((suggested.1 + 2 * vertical_padding) as f32))
+-        .class(cosmic::theme::Button::AppletIcon)
++        .class(btn_class)
+     }
+ }
+ 
+--- a/cosmic-applet-minimize/src/lib.rs	2026-11-20 13:07:26.000000000 -0800
++++ b/cosmic-applet-minimize/src/lib.rs	2026-11-28 21:46:23.730000589 -0800
+@@ -313,8 +313,12 @@
+             }
+         });
+         let (width, _) = self.core.applet.suggested_size(false);
++        let is_dock = matches!(self.core.applet.panel_type, cosmic::applet::PanelType::Dock);
+         let (major_padding, cross_padding) = self.core.applet.suggested_padding(false);
+-        let padding = if matches!(
++        let padding = if is_dock {
++            let sym_pad = ((width as f32) * 0.11).round().clamp(6.0, 8.0) as u16;
++            (sym_pad, sym_pad)
++        } else if matches!(
+             self.core.applet.anchor,
+             PanelAnchor::Top | PanelAnchor::Bottom
+         ) {
+@@ -333,6 +337,7 @@
+                         width as f32,
+                         Message::Activate(app.toplevel_info.foreign_toplevel.clone()),
+                         padding,
++                        is_dock,
+                     )),
+                     app.name.clone(),
+                     self.overflow_popup.is_some(),
+@@ -416,8 +421,12 @@
+             }
+         });
+         let (width, _) = self.core.applet.suggested_size(false);
++        let is_dock = matches!(self.core.applet.panel_type, cosmic::applet::PanelType::Dock);
+         let (major_padding, cross_padding) = self.core.applet.suggested_padding(false);
+-        let padding = if matches!(
++        let padding = if is_dock {
++            let sym_pad = ((width as f32) * 0.11).round().clamp(6.0, 8.0) as u16;
++            (sym_pad, sym_pad)
++        } else if matches!(
+             self.core.applet.anchor,
+             PanelAnchor::Top | PanelAnchor::Bottom
+         ) {
+@@ -435,6 +444,7 @@
+                     width as f32,
+                     Message::Activate(app.toplevel_info.foreign_toplevel.clone()),
+                     padding,
++                    is_dock,
+                 )),
+                 text(&app.name).shaping(text::Shaping::Advanced),
+                 // tooltip::Position::FollowCursor,
+--- a/cosmic-applet-minimize/src/window_image.rs	2026-11-20 13:07:26.000000000 -0800
++++ b/cosmic-applet-minimize/src/window_image.rs	2026-11-28 21:43:36.561000509 -0800
+@@ -27,8 +27,37 @@
+         size: f32,
+         on_press: Msg,
+         padding: (u16, u16),
++        is_dock: bool,
+     ) -> Self {
+         let border = 1.0;
++        let btn_class = if is_dock {
++            Button::Custom {
++                active: Box::new(|focused, theme| {
++                    let mut a = button::Catalog::active(theme, focused, false, &Button::AppletIcon);
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                hovered: Box::new(|focused, theme| {
++                    let mut a =
++                        button::Catalog::hovered(theme, focused, false, &Button::AppletIcon);
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                disabled: Box::new(|theme| {
++                    let mut a = button::Catalog::disabled(theme, &Button::AppletIcon);
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++                pressed: Box::new(|focused, theme| {
++                    let mut a =
++                        button::Catalog::pressed(theme, focused, false, &Button::AppletIcon);
++                    a.border_radius = theme.cosmic().corner_radii.radius_s.into();
++                    a
++                }),
++            }
++        } else {
++            Button::AppletIcon
++        };
+         Self {
+             image_button: button::custom(
+                 container(
+@@ -70,7 +99,7 @@
+             .on_press(on_press)
+             .width(Length::Shrink)
+             .height(Length::Shrink)
+-            .class(Button::AppletIcon)
++            .class(btn_class)
+             .padding(0)
+             .into(),
+             icon: cosmic::widget::icon(icon.as_cosmic_icon())

@@ -150,18 +150,18 @@ impl CornerStyle {
     pub fn as_ron(self) -> &'static str {
         match self {
             Self::Crisp => {
-                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (2.0, 2.0, 2.0, 2.0),\n    radius_s: (4.0, 4.0, 4.0, 4.0),\n    radius_m: (6.0, 6.0, 6.0, 6.0),\n    radius_l: (10.0, 10.0, 10.0, 10.0),\n    radius_xl: (14.0, 14.0, 14.0, 14.0),\n)"
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (2.0, 2.0, 2.0, 2.0),\n    radius_s: (4.0, 4.0, 4.0, 4.0),\n    radius_m: (6.0, 6.0, 6.0, 6.0),\n    radius_l: (10.0, 10.0, 10.0, 10.0),\n    radius_xl: (8.0, 8.0, 8.0, 8.0),\n)"
             }
             Self::Subtract => {
-                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (4.0, 4.0, 4.0, 4.0),\n    radius_s: (7.0, 7.0, 7.0, 7.0),\n    radius_m: (10.5, 10.5, 10.5, 10.5),\n    radius_l: (14.0, 14.0, 14.0, 14.0),\n    radius_xl: (20.0, 20.0, 20.0, 20.0),\n)"
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (4.0, 4.0, 4.0, 4.0),\n    radius_s: (7.0, 7.0, 7.0, 7.0),\n    radius_m: (10.5, 10.5, 10.5, 10.5),\n    radius_l: (14.0, 14.0, 14.0, 14.0),\n    radius_xl: (12.0, 12.0, 12.0, 12.0),\n)"
             }
             Self::Soft => {
-                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (10.0, 10.0, 10.0, 10.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (20.0, 20.0, 20.0, 20.0),\n    radius_xl: (28.0, 28.0, 28.0, 28.0),\n)"
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (10.0, 10.0, 10.0, 10.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (20.0, 20.0, 20.0, 20.0),\n    radius_xl: (14.0, 14.0, 14.0, 14.0),\n)"
             }
             Self::TahoePill => {
-                // Keep radius_xl <= 32.0: cosmic-panel passes corner_radii to
-                // cosmic_corner_radius_layer_v1, which aborts with Protocol error 1 on >255 (e.g. 999.0).
-                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (22.0, 22.0, 22.0, 22.0),\n    radius_xl: (32.0, 32.0, 32.0, 32.0),\n)"
+                // Keep radius_xl at 14.0 so dock icon hover tiles stay crisp rounded squircles
+                // (never bulbous ovals) while 32px standard buttons/inputs remain smoothly rounded.
+                "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (6.0, 6.0, 6.0, 6.0),\n    radius_s: (12.0, 12.0, 12.0, 12.0),\n    radius_m: (16.0, 16.0, 16.0, 16.0),\n    radius_l: (22.0, 22.0, 22.0, 22.0),\n    radius_xl: (14.0, 14.0, 14.0, 14.0),\n)"
             }
         }
     }
@@ -177,6 +177,11 @@ impl CornerStyle {
                 .collect();
             num_str.parse::<f32>().ok()
         };
+        if let Some(l) = parse_field("radius_l:") {
+            if l >= 21.0 {
+                return Self::TahoePill;
+            }
+        }
         if let Some(xl) = parse_field("radius_xl:") {
             if xl >= 30.0 {
                 return Self::TahoePill;
@@ -1052,7 +1057,7 @@ impl SubtractState {
                 "v1",
                 "border_radius_override",
             ),
-            24,
+            16,
         )
         .min(32);
         // Keep Subtract's floating defaults ready if currently docked edge-to-edge
@@ -1062,7 +1067,7 @@ impl SubtractState {
             raw_margin
         };
         let dock_radius = if !dock_floating && raw_radius == 0 {
-            24
+            16
         } else {
             raw_radius
         };
@@ -1452,9 +1457,9 @@ impl SubtractState {
         let c = "com.system76.CosmicPanel.Dock";
         write_ron_key(&root, c, "v1", "size", self.dock_size.as_ron())?;
         write_ron_key(&root, c, "v1", "spacing", &self.dock_spacing.to_string())?;
-        write_ron_key(&root, c, "v1", "padding", "0")?;
-        write_ron_key(&root, c, "v1", "padding_override", "Some(0)")?;
-        write_ron_key(&root, c, "v1", "padding_overlap", "1.0")?;
+        write_ron_key(&root, c, "v1", "padding", "4")?;
+        write_ron_key(&root, c, "v1", "padding_override", "Some(4)")?;
+        write_ron_key(&root, c, "v1", "padding_overlap", "0.0")?;
         write_ron_key(&root, c, "v1", "background", self.dock_background.as_ron())?;
         write_ron_key(&root, c, "v1", "opacity", &format!("{:.2}", self.dock_opacity))?;
         write_ron_key(&root, c, "v1", "border_width", "0.0")?;

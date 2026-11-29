@@ -141,7 +141,29 @@ if [[ -f "$CONFIG_HOME/environment.d/90-subtract-cursor.conf" ]] && \
   command -v systemctl >/dev/null 2>&1 && systemctl --user unset-environment XCURSOR_THEME XCURSOR_SIZE 2>/dev/null || true
 fi
 
-pkill -x cosmic-app-list 2>/dev/null || true
-pkill -f '^cosmic-panel-button' 2>/dev/null || true
+# Revert Subtract-managed user-space dock applet overrides if present
+DOCK_REVERTED=0
+for desktop_file in \
+  com.system76.CosmicAppList.desktop \
+  com.system76.CosmicPanelAppButton.desktop \
+  com.system76.CosmicAppletMinimize.desktop; do
+  user_desktop="$USER_APP_DIR/$desktop_file"
+  if [[ -f "$BACKUP_ROOT/${desktop_file}.orig" ]]; then
+    mkdir -p "$USER_APP_DIR"
+    mv "$BACKUP_ROOT/${desktop_file}.orig" "$user_desktop"
+    DOCK_REVERTED=1
+  elif [[ -f "$user_desktop" ]] && grep -q "^# Managed by subtract-apply$" "$user_desktop"; then
+    rm -f "$user_desktop"
+    DOCK_REVERTED=1
+  fi
+done
+if [[ "$DOCK_REVERTED" -eq 1 ]]; then
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$USER_APP_DIR" || true
+  pkill -x cosmic-panel 2>/dev/null || true
+else
+  pkill -x cosmic-app-list 2>/dev/null || true
+  pkill -f '^cosmic-panel-button' 2>/dev/null || true
+  pkill -x cosmic-applet-minimize 2>/dev/null || true
+fi
 
 echo "Reverted! Log out and back in if any component doesn't immediately refresh."

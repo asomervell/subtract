@@ -1,4 +1,4 @@
-.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user clean
+.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user dock-applets install-dock-applets-user clean
 
 build:
 	python3 scripts/build_configs.py
@@ -30,6 +30,12 @@ install-settings-user: settings
 	install -Dm 0644 settings/resources/icons/hicolor/scalable/apps/com.subtract.Settings.svg "$$HOME/.local/share/icons/hicolor/scalable/apps/com.subtract.Settings.svg"
 	sed -i "s|^Exec=subtract-settings|Exec=$$HOME/.local/bin/subtract-settings|" "$$HOME/.local/share/applications/com.subtract.Settings.desktop"
 	command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$$HOME/.local/share/applications" || true
+
+dock-applets:
+	bash scripts/build_dock_applets.sh --build-only
+
+install-dock-applets-user:
+	bash scripts/build_dock_applets.sh --install-user
 
 clean:
 	rm -rf generated build dist preview.html settings/target
