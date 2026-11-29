@@ -10,4 +10,5 @@ if locale -a | grep -qi '^en_US\.utf8$'; then
     export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 fi
 config="$HOME/.config/subtract/remote"
+printf '%s\n' "${XDG_SESSION_ID:-}" > "$config/host-session-id"
 exec /usr/bin/sway --config "$config/host.conf"

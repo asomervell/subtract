@@ -18,6 +18,7 @@ def active_geometry(outputs):
 
 def main():
     last = None
+    input_ready = False
     config = Path(__file__).parent
     while True:
         if not Path(os.environ['SUBTRACT_HOST_SWAYSOCK']).exists():
@@ -35,15 +36,21 @@ def main():
                 applied = subprocess.run(['python3', str(config / 'apply-scale.py'),
                                           *map(str, geometry)], timeout=10)
                 if applied.returncode == 0:
-                    if last is None:
-                        # Prime the nested window through native Wayland IPC.
-                        for command in ('[title="^Smithay$"] focus',
-                                        'seat seat0 cursor set 16 16',
-                                        'seat seat0 cursor set 17 16'):
-                            subprocess.run(['swaymsg', '-s', os.environ['SUBTRACT_HOST_SWAYSOCK'], command],
-                                           capture_output=True, timeout=5)
-                            time.sleep(0.1)
                     last = state
+            seats = subprocess.run(['swaymsg', '-s', os.environ['SUBTRACT_HOST_SWAYSOCK'],
+                                    '-t', 'get_seats', '-r'], check=True,
+                                   capture_output=True, text=True, timeout=5)
+            ready = any(seat.get('capabilities', 0) & 3 == 3 for seat in json.loads(seats.stdout))
+            if ready and not input_ready and last is not None:
+                # WayVNC creates its virtual devices when a viewer connects,
+                # rather than when the server starts. Prime each new connection.
+                for command in ('[title="^Smithay$"] focus',
+                                'seat seat0 cursor set 16 16',
+                                'seat seat0 cursor set 17 16'):
+                    subprocess.run(['swaymsg', '-s', os.environ['SUBTRACT_HOST_SWAYSOCK'], command],
+                                   capture_output=True, timeout=5)
+                    time.sleep(0.1)
+            input_ready = ready and last is not None
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
         time.sleep(1)
