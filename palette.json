@@ -1,7 +1,7 @@
 {
   "meta": {
     "package_name": "subtract",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "dark_theme_name": "Subtract Stone",
     "light_theme_name": "Subtract Paper",
     "layout_id": "subtract-glass",
@@ -80,7 +80,7 @@
   ],
   "panel": {
     "size": "XS",
-    "opacity": 0.0,
+    "opacity": 0.24,
     "border_width": 0.0,
     "expand_to_edges": true,
     "anchor_gap": false,
@@ -88,7 +88,7 @@
     "spacing": 4,
     "padding_override": 2,
     "border_radius_override": null,
-    "autohide": "Never",
+    "autohide": "Always",
     "plugins_left": [
       "com.system76.CosmicPanelWorkspacesButton"
     ],
@@ -107,8 +107,8 @@
   },
   "dock": {
     "size": "L",
-    "background": "ThemeDefault",
-    "opacity": 0.24,
+    "background": "Light",
+    "opacity": 0.14,
     "expand_to_edges": false,
     "anchor_gap": true,
     "margin": 8,
@@ -116,7 +116,7 @@
     "padding_override": 6,
     "border_radius_override": 22,
     "border_width": 0.0,
-    "autohide": "Never",
+    "autohide": "Always",
     "plugins_center": [
       "com.system76.CosmicPanelAppButton",
       "com.system76.CosmicAppList",
