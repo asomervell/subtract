@@ -18,7 +18,11 @@ if locale -a | grep -qi '^en_US\.utf8$'; then
 fi
 fps=$(cat "$config/fps")
 # Create the native virtual input devices before COSMIC maps its first window.
-/opt/subtract/wayvnc/bin/wayvnc --config "$config/wayvnc.conf" --max-fps "$fps" &
+set -- --config "$config/wayvnc.conf" --max-fps "$fps"
+if [ "${SUBTRACT_RENDERER:-software}" = gpu ]; then
+    set -- "$@" --gpu
+fi
+/opt/subtract/wayvnc/bin/wayvnc "$@" &
 vnc_pid=$!
 tracker_pid=
 sync_pid=

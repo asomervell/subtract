@@ -15,6 +15,8 @@ apt-get update -qq
 apt-get install -y --no-install-recommends ubuntu-drivers-common "linux-headers-$(uname -r)" mesa-utils ffmpeg python3-gi gir1.2-gtk-3.0
 # Let Ubuntu resolve the supported server driver instead of pinning an obsolete branch.
 ubuntu-drivers install --gpgpu
+printf '%s\n' 'nvidia_drm' > /etc/modules-load.d/subtract-gpu.conf
+printf '%s\n' 'options nvidia_drm modeset=1' > /etc/modprobe.d/subtract-gpu.conf
 usermod -aG video,render ubuntu
 echo 'Driver installed. Reboot the test host, then verify nvidia-smi and /dev/dri/renderD*.'
 echo 'Run as ubuntu: subtract-remote setup --renderer gpu --scale 2 --geometry 3024x1986 --fps 60'

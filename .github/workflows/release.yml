@@ -40,11 +40,14 @@ jobs:
           bash -n scripts/build_icons_deb.sh
           bash -n scripts/build_wayvnc_deb.sh
           bash -n scripts/prepare_gpu_host.sh
+          bash -n experiments/gpu-sandbox/entrypoint.sh
+          bash -n experiments/gpu-sandbox/prepare-context.sh
           bash -n install.sh
           bash -n aws-minimal.sh
           bash -n aws-user-data.sh
           for script in remote/*.sh; do sh -n "$script"; done
           python3 -m py_compile bin/subtract-apps bin/subtract-remote bin/subtract-doctor remote/*.py scripts/benchmark_remote_render.py
+          python3 -m py_compile experiments/gpu-sandbox/*.py
           python3 -m unittest discover -s tests
 
       - name: Build Subtract configs and .deb

@@ -1,0 +1,71 @@
+{
+  "date": "2026-11-29",
+  "region": "us-west-2",
+  "instance": "ml.g4dn.xlarge",
+  "gpu": "Tesla T4",
+  "driver": "595.112.07",
+  "physical_size": [
+    3024,
+    1986
+  ],
+  "measurement_scope": "Synthetic offscreen rendering and encoding components. Excludes full desktop composition, capture, network and client display.",
+  "shader": {
+    "renderer": "Tesla T4/PCIe/SSE2",
+    "physical_size": [
+      3024,
+      1986
+    ],
+    "readback": false,
+    "frames": 44287,
+    "seconds": 5.0,
+    "throughput_fps": 8857.25,
+    "measurement": "offscreen full-frame shader throughput; excludes desktop composition, capture, codec and client"
+  },
+  "shader_with_cpu_readback": {
+    "renderer": "Tesla T4/PCIe/SSE2",
+    "physical_size": [
+      3024,
+      1986
+    ],
+    "readback": true,
+    "frames": 951,
+    "seconds": 5.002,
+    "throughput_fps": 190.14,
+    "measurement": "offscreen full-frame shader throughput; excludes desktop composition, capture, codec and client"
+  },
+  "shared_shader_processes": {
+    "2": [
+      2447.1,
+      2446.61
+    ],
+    "4": [
+      1219.39,
+      1218.67,
+      1224.92,
+      1225.72
+    ],
+    "8": [
+      641.21,
+      623.44,
+      612.76,
+      622.24,
+      672.55,
+      634.54,
+      637.95,
+      635.0
+    ]
+  },
+  "drm_nodes_exposed": false,
+  "full_gpu_desktop_validated": false,
+  "nvenc": {
+    "source": "solid color, CPU-generated NV12 uploaded to GPU",
+    "codec": "h264_nvenc",
+    "preset": "p1",
+    "tune": "ull",
+    "bitrate": "60M",
+    "frames": 480,
+    "passed": true,
+    "stderr_summary": "/60000000 buffer size: 120000000 vbv_delay: N/A\nframe=   83 fps=0.0 q=7.0 size=N/A time=00:00:00.34 bitrate=N/A speed=0.692x elapsed=0:00:00.50    \nframe=  219 fps=219 q=7.0 size=N/A time=00:00:00.91 bitrate=N/A speed=0.912x elapsed=0:00:01.00    \nframe=  354 fps=236 q=7.0 size=N/A time=00:00:01.47 bitrate=N/A speed=0.983x elapsed=0:00:01.50    \n[out#0/null @ 0x5614e0df8ec0] video:105KiB audio:0KiB subtitle:0KiB other streams:0KiB global headers:0KiB muxing overhead: unknown\nframe=  480 fps=245 q=7.0 Lsize=N/A time=00:00:02.00 bitrate=N/A speed=1.02x elapsed=0:00:01.96    \nbench: utime=1.987s stime=0.250s rtime=1.963s\nbench: maxrss=416572KiB\n"
+  },
+  "image_digest": "sha256:172b9bbd942547ffe5af539b50055a84422df2746040585a8df54c01498c63e0"
+}
