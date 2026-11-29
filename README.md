@@ -52,6 +52,12 @@ For a 2× Retina client, use `--remote --scale=2 --geometry=3024x1850` for a
 Run `subtract-doctor` after installation. `subtract-apps --repair` removes orphan
 dock pins or uses an already installed browser instead of pinning missing Chrome.
 
+Released installers download a separate `subtract-icons_*_all.deb` containing the
+finished MacTahoe base themes, cursors, and light/dark glass variants. Icon conversion
+runs once in the release build instead of on every desktop or EC2 first boot.
+Source developers can rebuild it with `make icons-deb`; the upstream asset revision
+is pinned in `scripts/build_icons_deb.sh`, and its license is included in the package.
+
 ### AWS first-boot setup
 
 Paste [the EC2 user-data example](examples/aws-user-data.sh) into **Advanced details

@@ -158,14 +158,16 @@ RELEASE_JSON="$(curl -fsSL "$API_URL" 2>/dev/null || true)"
 THEME_DEB_URL=""
 SETTINGS_DEB_URL=""
 DOCK_DEB_URL=""
+ICONS_DEB_URL=""
 if [[ -n "$RELEASE_JSON" ]]; then
-  read -r THEME_DEB_URL SETTINGS_DEB_URL DOCK_DEB_URL <<<"$(
+  mapfile -t RELEASE_URLS < <(
     printf '%s' "$RELEASE_JSON" | python3 -c '
 import json, sys
 arch = sys.argv[1]
 theme_url = ""
 settings_url = ""
 dock_url = ""
+icons_url = ""
 try:
     data = json.load(sys.stdin)
     for asset in data.get("assets", []):
@@ -177,11 +179,20 @@ try:
             settings_url = url
         elif name.startswith("subtract-dock-applets_") and name.endswith(f"_{arch}.deb"):
             dock_url = url
+        elif name.startswith("subtract-icons_") and name.endswith("_all.deb"):
+            icons_url = url
 except Exception:
     pass
-print(theme_url, settings_url, dock_url)
+print(theme_url)
+print(settings_url)
+print(dock_url)
+print(icons_url)
 ' "$ARCH"
-  )"
+  )
+  THEME_DEB_URL="${RELEASE_URLS[0]:-}"
+  SETTINGS_DEB_URL="${RELEASE_URLS[1]:-}"
+  DOCK_DEB_URL="${RELEASE_URLS[2]:-}"
+  ICONS_DEB_URL="${RELEASE_URLS[3]:-}"
 fi
 
 DEBS_TO_INSTALL=()
@@ -204,6 +215,12 @@ if [[ -n "$THEME_DEB_URL" ]]; then
     echo "==> Downloading release package: $(basename "$DOCK_DEB_URL")"
     curl -fsSL "$DOCK_DEB_URL" -o "$DOCK_DEB_PATH"
     DEBS_TO_INSTALL+=("$DOCK_DEB_PATH")
+  fi
+  if [[ -n "$ICONS_DEB_URL" ]]; then
+    ICONS_DEB_PATH="$TMP_DIR/$(basename "$ICONS_DEB_URL")"
+    echo "==> Downloading pre-generated icons: $(basename "$ICONS_DEB_URL")"
+    curl -fsSL "$ICONS_DEB_URL" -o "$ICONS_DEB_PATH"
+    DEBS_TO_INSTALL+=("$ICONS_DEB_PATH")
   fi
 else
   echo "==> No GitHub release .deb found yet; building Subtract theme from main branch..."
@@ -239,7 +256,17 @@ if ! command -v ghostty >/dev/null 2>&1 && apt-cache show ghostty >/dev/null 2>&
   apt_install ghostty || true
 fi
 
-if command -v subtract-icons-install >/dev/null 2>&1; then
+HAVE_PREBUILT_ICONS=1
+for theme in MacTahoe MacTahoe-light MacTahoe-dark MacTahoe-Glass-Light MacTahoe-Glass-Dark MacTahoe-cursors MacTahoe-dark-cursors; do
+  [[ -s "/usr/share/icons/$theme/index.theme" ]] || HAVE_PREBUILT_ICONS=0
+done
+if [[ "$HAVE_PREBUILT_ICONS" -eq 1 ]]; then
+  echo "==> Using installed pre-generated icon themes."
+elif [[ -n "$ICONS_DEB_URL" ]]; then
+  echo "Error: the pre-generated icon package is incomplete; refusing to regenerate it on this machine." >&2
+  exit 1
+elif command -v subtract-icons-install >/dev/null 2>&1; then
+  # Compatibility for older releases/source installations without the icon package.
   echo "==> Installing MacTahoe icons, cursors & Light/Dark translucent glass variants..."
   $SUDO subtract-icons-install
 fi

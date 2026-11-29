@@ -20,6 +20,12 @@ if (remote / 'session.sh').exists():
     active = subprocess.run(['systemctl', 'is-active', '--quiet', service]).returncode == 0
     print(('OK: ' if active else 'FAILED: ') + service)
     failed |= not active
+    for media in ('pipewire.socket', 'wireplumber.service'):
+        env = {**os.environ, 'XDG_RUNTIME_DIR': f'/run/user/{os.getuid()}',
+               'DBUS_SESSION_BUS_ADDRESS': f'unix:path=/run/user/{os.getuid()}/bus'}
+        media_active = subprocess.run(['systemctl', '--user', 'is-active', '--quiet', media], env=env).returncode == 0
+        print(('OK: ' if media_active else 'FAILED: ') + media)
+        failed |= not media_active
     try:
         with socket.create_connection(('127.0.0.1', 5901), timeout=3) as connection:
             ready = connection.recv(12).startswith(b'RFB ')

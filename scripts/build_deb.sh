@@ -110,7 +110,7 @@ Architecture: all
 Maintainer: Andrew <andrew@localhost>
 Homepage: https://github.com/asomervell/subtract
 Depends: python3
-Recommends: ghostty, fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
+Recommends: subtract-icons, ghostty, fonts-inter, fonts-inter-variable, fonts-jetbrains-mono, elementary-icon-theme, papirus-icon-theme
 Suggests: subtract-settings
 Description: Subtract — minimal translucent glass UX for Pop!_OS COSMIC
  A calm, distraction-free, pointer-first aesthetic for Pop!_OS COSMIC:

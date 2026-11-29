@@ -1,10 +1,13 @@
-.PHONY: build deb apply revert branding revert-branding settings settings-deb install-settings-user dock-applets dock-applets-deb install-dock-applets-user clean
+.PHONY: build deb icons-deb apply revert branding revert-branding settings settings-deb install-settings-user dock-applets dock-applets-deb install-dock-applets-user clean
 
 build:
 	python3 scripts/build_configs.py
 
 deb: build
 	bash scripts/build_deb.sh
+
+icons-deb:
+	bash scripts/build_icons_deb.sh
 
 apply: build
 	bash bin/subtract-apply

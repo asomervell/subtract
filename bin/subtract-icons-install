@@ -9,6 +9,7 @@ set -euo pipefail
 
 DEST_DIR=""
 SOURCE_DIR=""
+REFRESH=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -21,8 +22,12 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: subtract-icons-install [--dest DIR] [--source DIR]"
+      echo "Usage: subtract-icons-install [--dest DIR] [--source DIR] [--no-refresh]"
       exit 0
+      ;;
+    --no-refresh)
+      REFRESH=0
+      shift
       ;;
     *)
       echo "Unknown option: $1" >&2
@@ -40,10 +45,10 @@ if [[ -z "$DEST_DIR" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "/usr/share/subtract/mactahoe_glass.py" ]]; then
-  GLASS_SCRIPT="/usr/share/subtract/mactahoe_glass.py"
-elif [[ -f "$SCRIPT_DIR/../scripts/mactahoe_glass.py" ]]; then
+if [[ -f "$SCRIPT_DIR/../scripts/mactahoe_glass.py" ]]; then
   GLASS_SCRIPT="$SCRIPT_DIR/../scripts/mactahoe_glass.py"
+elif [[ -f "/usr/share/subtract/mactahoe_glass.py" ]]; then
+  GLASS_SCRIPT="/usr/share/subtract/mactahoe_glass.py"
 else
   echo "Error: Could not find mactahoe_glass.py." >&2
   exit 1
@@ -137,7 +142,7 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 
 # Refresh COSMIC dock applets if running as a desktop user
-if [[ "$EUID" -ne 0 ]]; then
+if [[ "$EUID" -ne 0 && "$REFRESH" -eq 1 ]]; then
   pkill -x cosmic-app-list 2>/dev/null || true
   pkill -f '^cosmic-panel-button' 2>/dev/null || true
 fi

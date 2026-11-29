@@ -37,6 +37,7 @@ jobs:
           bash -n scripts/build_settings_deb.sh
           bash -n scripts/build_dock_applets.sh
           bash -n scripts/build_dock_applets_deb.sh
+          bash -n scripts/build_icons_deb.sh
           bash -n install.sh
           for script in remote/*.sh; do sh -n "$script"; done
           python3 -m py_compile bin/subtract-apps bin/subtract-remote bin/subtract-doctor remote/*.py
@@ -101,6 +102,27 @@ jobs:
           name: subtract-settings-deb-${{ matrix.arch }}
           path: dist/subtract-settings_*_${{ matrix.arch }}.deb
 
+  build-icons-deb:
+    name: Build pre-generated icons (all)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install icon build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot curl libgtk-3-bin
+      - name: Generate and package icons
+        run: |
+          make icons-deb
+          sh -n build/deb/subtract-icons_*/DEBIAN/postinst
+          dpkg-deb --info dist/subtract-icons_*_all.deb
+      - name: Upload icon package
+        uses: actions/upload-artifact@v4
+        with:
+          name: subtract-icons-deb-all
+          path: dist/subtract-icons_*_all.deb
+
   build-dock-applets-deb:
     name: Build subtract-dock-applets (${{ matrix.arch }})
     strategy:
@@ -145,7 +167,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-deb, build-settings-deb, build-dock-applets-deb]
+    needs: [build-deb, build-settings-deb, build-dock-applets-deb, build-icons-deb]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
