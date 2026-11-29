@@ -138,6 +138,8 @@ missing render device and disables wlroots' software GLES fallback. A valid
 device is a prerequisite, not proof of GPU rendering: inspect renderer logs and
 run the application probe before claiming success. Reconfiguring an already
 running service requires a restart to change renderer.
+The explicit GPU profile opts into Sway's unsupported-driver mode for NVIDIA;
+this remains a test profile until validated on the target driver and hardware.
 
 The private WayVNC runtime 0.10.2-3 enables GBM and DMA-BUF capture support. This
 does not establish zero-copy capture or hardware encoding; VNC still negotiates
