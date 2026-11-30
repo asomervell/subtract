@@ -1,0 +1,103 @@
+{
+  "scope": "Practical CPU-only remote desktop comparison with glass disabled; not a hardware-isolated benchmark or a sandbox isolation test",
+  "host": {
+    "provider": "AWS EC2",
+    "region": "us-west-1 (Northern California)",
+    "os": "Ubuntu 26.04 Minimal arm64",
+    "gpu": null,
+    "desktop_renderer": "llvmpipe (LLVM 21.1.8, 128 bits)",
+    "parent_renderer": "Headless Sway pixman",
+    "stack": "Native Wayland COSMIC nested in Sway; no Xorg, Xwayland or Xvfb processes",
+    "cosmic_comp_version": "0.1~1795208846~26.04~0681eaf",
+    "frosted_glass": false
+  },
+  "stream": {
+    "server": "Sunshine v2026.1128.53041",
+    "capture": "Wayland wlr-screencopy shared memory",
+    "encoder": "libx264 software, ultrafast, zerolatency",
+    "client": "Moonlight 6.2.0, VideoToolbox hardware H.264 decode, Metal renderer",
+    "requested_fps": 60,
+    "transport": "Direct UDP, temporary security group restricted to the test Mac public IPv4 /32",
+    "observed_rtt_ms": 6
+  },
+  "workload": "Native GTK GL moving-grid benchmark; application draw callbacks measured separately from client video frames",
+  "measurements": [
+    {
+      "machine": "m7g.xlarge",
+      "vcpus": 4,
+      "ram_gib": 16,
+      "physical_pixels": [3024, 1986],
+      "scale": 2,
+      "software_encoder_threads": 4,
+      "observed_client_fps": 15.8,
+      "application_draw_fps_while_streaming": "Approximately 8–9",
+      "application_draw_fps_without_streaming": "Approximately 15–16",
+      "host_processing_average_ms": 78.7,
+      "network_drops_percent": 0,
+      "jitter_drops_percent": 0,
+      "cpu_busy_percent_mean": 89.5
+    },
+    {
+      "machine": "m7g.2xlarge",
+      "vcpus": 8,
+      "ram_gib": 32,
+      "physical_pixels": [3024, 1986],
+      "scale": 2,
+      "software_encoder_threads": 4,
+      "observed_client_fps": 22.27,
+      "application_draw_fps_while_streaming": "Approximately 11.7–12.3",
+      "host_processing_average_ms": 50.4,
+      "network_drops_percent": 0,
+      "jitter_drops_percent": 0,
+      "cpu_busy_percent_mean": 64.7
+    },
+    {
+      "machine": "m7g.2xlarge",
+      "vcpus": 8,
+      "ram_gib": 32,
+      "physical_pixels": [3024, 1986],
+      "scale": 2,
+      "software_encoder_threads": 8,
+      "observed_client_fps": 21.82,
+      "host_processing_average_ms": 48.8,
+      "conclusion": "No material improvement over four encoder threads; restored four"
+    },
+    {
+      "machine": "m7g.2xlarge",
+      "vcpus": 8,
+      "ram_gib": 32,
+      "physical_pixels": [1920, 1200],
+      "scale": 1,
+      "software_encoder_threads": 4,
+      "observed_client_video_fps": 25.81,
+      "observed_client_render_fps": 24.34,
+      "application_draw_fps_while_streaming": "Approximately 25.1–25.3",
+      "host_processing_average_ms": 12.5,
+      "network_drops_percent_in_sample": 5.66,
+      "jitter_drops_percent": 0,
+      "note": "A later ordinary-desktop overlay showed zero network drops; these are short observations, not long-run averages"
+    }
+  ],
+  "input_validation": {
+    "keyboard": "Opened COSMIC Terminal with Super+T; typed a marker-file command through Moonlight; independently verified the file by SSH; closed the terminal with Ctrl+D",
+    "pointer": "Movement and right-button menu observed, but absolute pointer position did not agree with button target in the nested desktop; switched the final client to relative mouse mode; precise pointer alignment remains unvalidated"
+  },
+  "final_configuration": {
+    "machine": "m7g.2xlarge",
+    "physical_pixels": [3024, 1986],
+    "scale": 2,
+    "software_encoder_threads": 4,
+    "client_pointer_mode": "relative",
+    "automatic_guest_poweroff_utc": "2026-11-30T01:20:12Z",
+    "tailscale": "Installed; separate node enrollment still pending"
+  },
+  "conclusion": "This CPU configuration runs the native desktop and software video stream, but disabling glass and doubling cores did not achieve the approximately 60 application draw and displayed video FPS observed on the T4 deployment at full HiDPI resolution",
+  "limitations": [
+    "Delivered video frames can repeat application content; client FPS is not application draw FPS",
+    "CPU uses ARM and newer Sunshine SHM support; GPU baseline uses x86 and an older Sunshine build with DMA-BUF and NVENC",
+    "CPU direct UDP and GPU Tailscale paths differ; observed CPU RTT was lower",
+    "Overlay readings are short samples rather than statistical percentiles",
+    "Ordinary static desktop video rates can exceed the moving-grid workload results",
+    "Input-to-display latency, long-run flicker stability, precise pointer alignment, automatic client resizing and sandbox density were not established by these CPU tests"
+  ]
+}
