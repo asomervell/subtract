@@ -55,6 +55,11 @@ impl BrowserSeat {
         match input {
             Input::DismissPopups => desktop.close_popups(),
             Input::CloseWindow { id } => desktop.close_window(id),
+            Input::LaunchApp { app } => {
+                if let Some(id) = desktop.launch_app(app) {
+                    self.focus(desktop, id, time);
+                }
+            }
             Input::ClipboardCopy { id } => {
                 self.clipboard_shortcut(desktop, id, ClipboardShortcut::Copy, time)
             }

@@ -54,6 +54,8 @@ pub(crate) enum Event {
     #[cfg(target_os = "macos")]
     CloseFocusedWindow,
     #[cfg(target_os = "macos")]
+    OpenApp(crate::protocol::LaunchableApp),
+    #[cfg(target_os = "macos")]
     FileTransfer(crate::file_transfer::Event),
 }
 

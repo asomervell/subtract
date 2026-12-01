@@ -1,5 +1,6 @@
 //! AppKit workspace window switching.
 
+mod apps;
 mod panel;
 
 use std::env;

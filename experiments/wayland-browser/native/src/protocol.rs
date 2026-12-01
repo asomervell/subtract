@@ -26,6 +26,8 @@ pub(crate) enum Update {
         native_close: bool,
         #[cfg(target_os = "macos")]
         native_clipboard: bool,
+        #[cfg(target_os = "macos")]
+        launchable_apps: Vec<LaunchableApp>,
     },
     Frame(Frame),
     Scene(SceneUpdate),
@@ -120,6 +122,10 @@ pub(crate) enum Input {
     Focus {
         id: u32,
     },
+    #[cfg(target_os = "macos")]
+    LaunchApp {
+        app: LaunchableApp,
+    },
     PointerMove {
         id: u32,
         x: f64,
@@ -153,6 +159,44 @@ pub(crate) enum Input {
     },
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LaunchableApp {
+    Editor,
+    Files,
+    Terminal,
+    GrokBot,
+    OhMyPi,
+    Firefox,
+    #[serde(other)]
+    Unknown,
+}
+
+#[cfg(target_os = "macos")]
+impl LaunchableApp {
+    pub(crate) const KNOWN: [Self; 6] = [
+        Self::Editor,
+        Self::Files,
+        Self::Terminal,
+        Self::GrokBot,
+        Self::OhMyPi,
+        Self::Firefox,
+    ];
+
+    pub(crate) fn matches(self, app_id: &str) -> bool {
+        match self {
+            Self::Editor => app_id == "com.system76.CosmicEdit",
+            Self::Files => app_id == "com.system76.CosmicFiles",
+            Self::Terminal => app_id == "com.system76.CosmicTerm",
+            Self::GrokBot => matches!(app_id, "grok-bot" | "grokbot"),
+            Self::OhMyPi => app_id == "com.subtractos.OhMyPi",
+            Self::Firefox => matches!(app_id, "firefox" | "firefox-esr" | "org.mozilla.firefox"),
+            Self::Unknown => false,
+        }
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -171,6 +215,9 @@ enum WireUpdate {
         #[cfg(target_os = "macos")]
         #[serde(default)]
         native_clipboard: bool,
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        launchable_apps: Vec<LaunchableApp>,
     },
     Frame(WireFrame),
     Scene(SceneUpdate),
@@ -211,6 +258,8 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
             native_close,
             #[cfg(target_os = "macos")]
             native_clipboard,
+            #[cfg(target_os = "macos")]
+            launchable_apps,
         } => {
             ensure!(windows.len() <= MAX_WINDOWS, "too many remote windows");
             for window in &windows {
@@ -221,6 +270,11 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
                 native_close,
                 #[cfg(target_os = "macos")]
                 native_clipboard,
+                #[cfg(target_os = "macos")]
+                launchable_apps: LaunchableApp::KNOWN
+                    .into_iter()
+                    .filter(|app| launchable_apps.contains(app))
+                    .collect(),
             })
         }
         WireUpdate::Frame(frame) => Ok(Update::Frame(decode_legacy_frame(frame)?)),
@@ -640,6 +694,8 @@ mod tests {
             native_close,
             #[cfg(target_os = "macos")]
             native_clipboard,
+            #[cfg(target_os = "macos")]
+            launchable_apps,
         } = update
         else {
             panic!("expected a window snapshot, got {update:?}");
@@ -650,7 +706,10 @@ mod tests {
         assert_eq!(windows[0].app_id, None);
         assert!(!native_close);
         #[cfg(target_os = "macos")]
-        assert!(!native_clipboard);
+        {
+            assert!(!native_clipboard);
+            assert!(launchable_apps.is_empty());
+        }
     }
 
     #[test]
@@ -663,6 +722,7 @@ mod tests {
             native_close,
             #[cfg(target_os = "macos")]
             native_clipboard,
+            ..
         } = update
         else {
             panic!("expected a window snapshot, got {update:?}");
@@ -675,6 +735,37 @@ mod tests {
         assert!(native_close);
         #[cfg(target_os = "macos")]
         assert!(native_clipboard);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn decodes_app_launchers_with_zero_windows_and_ignores_unknown_ids() {
+        use super::LaunchableApp;
+
+        let update = decode_update(
+            r#"{"type":"state","windows":[],"launchable_apps":["future_app","grok_bot","grok_bot","oh_my_pi"]}"#,
+        )
+        .expect("decode an app catalog without windows");
+        let Update::State {
+            windows,
+            launchable_apps,
+            ..
+        } = update
+        else {
+            panic!("expected a state update, got {update:?}");
+        };
+        assert!(windows.is_empty());
+        assert_eq!(
+            launchable_apps,
+            [LaunchableApp::GrokBot, LaunchableApp::OhMyPi]
+        );
+        assert_eq!(
+            serde_json::to_value(Input::LaunchApp {
+                app: LaunchableApp::GrokBot
+            })
+            .unwrap(),
+            json!({ "type": "launch_app", "app": "grok_bot" })
+        );
     }
 
     #[test]

@@ -36,7 +36,7 @@ use crate::{
 use crate::{
     dock::{Dock, DockWindow, WindowChrome, WindowMenuEntry},
     file_transfer::TransferMenu,
-    protocol::ColorScheme,
+    protocol::{ColorScheme, LaunchableApp},
 };
 
 const MIN_EDITOR_SIZE: LogicalSize<u32> = LogicalSize::new(320, 200);
@@ -155,11 +155,16 @@ impl Workspace {
                 native_close,
                 #[cfg(target_os = "macos")]
                 native_clipboard,
+                #[cfg(target_os = "macos")]
+                launchable_apps,
             } => {
                 self.native_close = native_close;
                 #[cfg(target_os = "macos")]
                 {
                     self.native_clipboard = native_clipboard;
+                    if let Some(dock) = &self.dock {
+                        dock.update_launchers(&launchable_apps);
+                    }
                 }
                 self.apply_state(event_loop, windows)
             }
@@ -291,6 +296,10 @@ impl Workspace {
 
     fn disconnected(&mut self, reason: &str) {
         self.awaiting_state = true;
+        #[cfg(target_os = "macos")]
+        if let Some(dock) = &self.dock {
+            dock.update_launchers(&[]);
+        }
         for window in self.windows.values_mut() {
             window.input = WindowInput::default();
             window.latency = Latency::default();
@@ -303,6 +312,20 @@ impl Workspace {
             window.window.request_redraw();
         }
         eprintln!("Wayland session disconnected: {reason}");
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_app(&self, app: LaunchableApp) {
+        if self.awaiting_state || !self.dock.as_ref().is_some_and(|dock| dock.can_open(app)) {
+            return;
+        }
+        if let Some(window) = self.windows.values().find(|window| {
+            window.revealed && window.app_id.as_deref().is_some_and(|id| app.matches(id))
+        }) {
+            window.menu_entry.activate();
+        } else if let Some(connection) = &self.connection {
+            connection.send(Input::LaunchApp { app });
+        }
     }
 
     fn window_event(
@@ -451,6 +474,8 @@ impl ApplicationHandler<Event> for Workspace {
                     window.menu_entry.activate();
                 }
             }
+            #[cfg(target_os = "macos")]
+            Event::OpenApp(app) => self.open_app(app),
             #[cfg(target_os = "macos")]
             Event::CloseFocusedWindow => {
                 if let Some((&id, _)) = self

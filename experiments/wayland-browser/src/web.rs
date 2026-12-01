@@ -24,6 +24,7 @@ use tokio::sync::watch;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
+    apps::{RemoteApp, launchable_apps},
     compositor::{MAX_CLIPBOARD_BYTES, unpremultiply},
     controls::ControlSender,
     regions,
@@ -47,6 +48,7 @@ struct WebState {
 struct Rendering {
     regions: bool,
     scenes: bool,
+    launchable_apps: &'static [RemoteApp],
 }
 
 #[derive(Deserialize)]
@@ -108,6 +110,7 @@ async fn upgrade(
                 && headers
                     .get("x-subtract-scenes")
                     .is_some_and(|value| value == "1")),
+        launchable_apps: if native { launchable_apps() } else { &[] },
     };
     let max_input = if native {
         MAX_NATIVE_INPUT_BYTES
@@ -173,7 +176,9 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
 fn parse_input(text: &str, native: bool) -> Option<Input> {
     let input = serde_json::from_str::<Input>(text).ok()?;
     let allowed = match &input {
-        Input::ClipboardCopy { .. } => native && text.len() <= MAX_INPUT_BYTES,
+        Input::ClipboardCopy { .. } | Input::LaunchApp { .. } => {
+            native && text.len() <= MAX_INPUT_BYTES
+        }
         Input::ClipboardPaste { text, .. } => {
             native
                 && text
@@ -215,6 +220,7 @@ async fn send_changes(
                 windows: &next.windows,
                 native_close: true,
                 native_clipboard: true,
+                launchable_apps: rendering.launchable_apps,
             },
         )
         .await?;
@@ -387,6 +393,19 @@ mod tests {
 
         let oversized = serde_json::json!({"type":"clipboard_paste", "id": 2, "text": "x".repeat(MAX_CLIPBOARD_BYTES + 1)}).to_string();
         assert!(parse_input(&oversized, true).is_none());
+    }
+
+    #[test]
+    fn native_launch_accepts_only_catalogued_apps() {
+        let grok = r#"{"type":"launch_app","app":"grok_bot"}"#;
+        assert!(matches!(
+            parse_input(grok, true),
+            Some(Input::LaunchApp {
+                app: RemoteApp::GrokBot
+            })
+        ));
+        assert!(parse_input(grok, false).is_none());
+        assert!(parse_input(r#"{"type":"launch_app","app":"/bin/sh"}"#, true).is_none());
     }
 
     #[test]

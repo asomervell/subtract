@@ -242,6 +242,11 @@ close, with any save confirmation handled by the Linux app. Option–Command–Q
 quits the Mac client and leaves the Linux session running. Use the red button
 to close a remote window from the browser.
 
+In the native COSMIC preview, choose an app from the **Apps** menu to reopen
+it in the existing Linux session. The menu stays available when every remote
+window is closed. Click the Subtract Workspace icon in the macOS Dock if the
+menu bar belongs to another app.
+
 Seamless sessions ask cooperating Wayland and GTK apps to leave window
 controls to the shell. The pinned Grok build retains three app-drawn controls
 under server-side decoration. A shared policy covers those measured regions

@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use subtract_scene::Scene;
 use wayland_browser::appearance::ColorScheme;
 
+use crate::apps::RemoteApp;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Window {
     pub id: u32,
@@ -83,6 +85,8 @@ pub(crate) enum Update<'a> {
         windows: &'a [Window],
         native_close: bool,
         native_clipboard: bool,
+        #[serde(skip_serializing_if = "<[RemoteApp]>::is_empty")]
+        launchable_apps: &'a [RemoteApp],
     },
     Frame {
         #[serde(flatten)]
@@ -113,6 +117,9 @@ pub(crate) enum Input {
     DismissPopups,
     CloseWindow {
         id: u32,
+    },
+    LaunchApp {
+        app: RemoteApp,
     },
     ClipboardCopy {
         id: u32,

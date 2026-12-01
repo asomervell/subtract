@@ -10,6 +10,7 @@ pub(crate) use encode::unpremultiply;
 use std::{
     collections::{BTreeMap, HashSet},
     env, io,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -53,7 +54,7 @@ use subtract_scene::MAX_SURFACE_SIZE;
 use tokio::sync::{oneshot, watch};
 
 use crate::{
-    apps,
+    apps::{self, AppLauncher, RemoteApp},
     controls::ControlReceiver,
     input::BrowserSeat,
     session::{ClipboardText, Snapshot, WindowMove},
@@ -71,6 +72,7 @@ pub(crate) struct Desktop {
     clipboard: clipboard::Clipboard,
     native_controller: Option<u64>,
     pending_move: Option<WindowMove>,
+    app_launcher: Option<AppLauncher>,
     pub(crate) seat: Seat<Self>,
     windows: BTreeMap<u32, ToplevelSurface>,
     popups: BTreeMap<u32, PopupSurface>,
@@ -266,7 +268,12 @@ impl Layer {
 }
 
 impl Desktop {
-    fn new(display: &DisplayHandle, scene_only: bool) -> Result<Self> {
+    fn new(
+        display: &DisplayHandle,
+        scene_only: bool,
+        runtime: &Path,
+        socket: &Path,
+    ) -> Result<Self> {
         let raster_scale = if env::var_os("SUBTRACT_RASTER_SCALE").is_some_and(|value| value == "2")
         {
             2
@@ -315,6 +322,7 @@ impl Desktop {
             clipboard: clipboard::Clipboard::new(display),
             native_controller: None,
             pending_move: None,
+            app_launcher: AppLauncher::new(runtime, socket),
             seats,
             output,
             seat,
@@ -335,6 +343,24 @@ impl Desktop {
         if let Some(window) = self.windows.get(&id) {
             window.send_close();
         }
+    }
+
+    pub(crate) fn launch_app(&mut self, app: RemoteApp) -> Option<u32> {
+        self.native_controller?;
+        let launcher = self.app_launcher.as_mut()?;
+        let existing = self.windows.iter().find_map(|(&id, toplevel)| {
+            (toplevel.alive()
+                && with_app_id(toplevel.wl_surface(), |app_id| {
+                    app_id.is_some_and(|app_id| app.matches(app_id))
+                }))
+            .then_some(id)
+        });
+        if existing.is_none()
+            && let Err(error) = launcher.launch(app)
+        {
+            eprintln!("Launch remote app {app:?}: {error:#}");
+        }
+        existing
     }
 
     pub(crate) fn set_native_controller(&mut self, controller: Option<u64>) {
@@ -591,7 +617,7 @@ pub(crate) fn run(
     let mut display = Display::<Desktop>::new().context("initialize Wayland display")?;
     let mut handle = display.handle();
     let scene_only = env_flag("WAYLAND_BROWSER_SCENE_ONLY");
-    let mut desktop = Desktop::new(&handle, scene_only)?;
+    let mut desktop = Desktop::new(&handle, scene_only, runtime.path(), &socket)?;
     let mut renderer = PixmanRenderer::new().context("initialize Pixman renderer")?;
     let mut apps = apps::launch(
         runtime.path(),
@@ -620,6 +646,18 @@ pub(crate) fn run(
             app.poll()?;
         }
         let mut changed = render::refresh(&mut desktop, &mut renderer, &mut snapshot);
+        if let Some(launcher) = &mut desktop.app_launcher {
+            if changed {
+                for app_id in snapshot
+                    .windows
+                    .iter()
+                    .filter_map(|app| app.app_id.as_deref())
+                {
+                    launcher.mapped(app_id);
+                }
+            }
+            launcher.poll();
+        }
         if let Some((controller, text)) = desktop.clipboard.take() {
             snapshot.clipboard = Some(Arc::new(ClipboardText { controller, text }));
             changed = true;

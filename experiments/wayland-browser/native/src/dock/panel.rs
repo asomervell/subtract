@@ -15,7 +15,8 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString, ns_string};
 use winit::{event_loop::EventLoopProxy, window::Theme};
 
-use crate::session::Event;
+use super::apps::AppsMenu;
+use crate::{protocol::LaunchableApp, session::Event};
 
 const APP_ICON_SIZE: f64 = 36.0;
 const FALLBACK_ICON_SIZE: f64 = 22.0;
@@ -32,6 +33,7 @@ pub(crate) struct DockWindow<'a> {
 }
 
 pub(crate) struct Dock {
+    apps_menu: AppsMenu,
     panel: Retained<NSPanel>,
     scroll: Retained<NSScrollView>,
     document: Retained<NSView>,
@@ -96,6 +98,17 @@ declare_class!(
             let _ = self.ivars().send_event(Event::CloseFocusedWindow);
         }
 
+        #[method(subtractOpenApp:)]
+        fn open_app(&self, sender: &NSMenuItem) {
+            // SAFETY: The sender is a live NSMenuItem on AppKit's main thread.
+            let tag = unsafe { sender.tag() };
+            if let Ok(index) = usize::try_from(tag)
+                && let Some(&app) = LaunchableApp::KNOWN.get(index)
+            {
+                let _ = self.ivars().send_event(Event::OpenApp(app));
+            }
+        }
+
         #[method(subtractToggleClipboard:)]
         fn toggle_clipboard(&self, sender: &NSMenuItem) {
             use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn};
@@ -137,7 +150,9 @@ impl Dock {
             layer.setMasksToBounds(true);
         }
         super::install(&target)?;
+        let apps_menu = AppsMenu::install(main, &target)?;
         Ok(Self {
+            apps_menu,
             panel,
             scroll,
             document,
@@ -147,6 +162,14 @@ impl Dock {
             focused: None,
             theme: Theme::Light,
         })
+    }
+
+    pub(crate) fn update_launchers(&self, available: &[LaunchableApp]) {
+        self.apps_menu.update(available);
+    }
+
+    pub(crate) fn can_open(&self, app: LaunchableApp) -> bool {
+        self.apps_menu.contains(app)
     }
 
     pub(crate) fn sync<'a>(&mut self, windows: impl Iterator<Item = DockWindow<'a>>) {
