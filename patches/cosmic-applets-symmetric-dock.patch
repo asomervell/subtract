@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Subtract modifications: Copyright 2026 Andrew Somervell
+# Upstream copyright and license notices remain in force.
+
 --- a/cosmic-app-list/src/app.rs	2026-11-20 13:07:26.000000000 -0800
 +++ b/cosmic-app-list/src/app.rs	2026-11-28 21:43:36.492000509 -0800
 @@ -22,7 +22,7 @@

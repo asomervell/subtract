@@ -191,4 +191,13 @@ install.sh                     One-command installer for Pop!_OS (installs both 
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+Original Subtract code is open source under the [Apache License, Version 2.0](LICENSE).
+You may use, modify, redistribute, and build commercial products with it, subject
+to the license conditions. Apache-2.0 includes an explicit contributor patent grant.
+Copyright 2026 Andrew Somervell; see [NOTICE](NOTICE).
+
+Upstream components and derived assets retain their own licenses, including
+MPL-2.0 for libcosmic and GPLv3 for the patched COSMIC dock applets and MacTahoe
+icon themes. See [third-party notices and source requirements](THIRD_PARTY_NOTICES.md).
+
+Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

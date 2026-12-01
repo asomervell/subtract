@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+# Subtract modifications: Copyright 2026 Andrew Somervell
+# Upstream copyright and license notices remain in force.
+
 # Design sketch for pop-os/libcosmic (based on commit 009fb9d; not a tested shipping patch)
 # Adds optional left-side macOS-style traffic light window controls to HeaderBar
 # without breaking COSMIC's default right-side symbolic controls.

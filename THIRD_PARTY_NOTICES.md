@@ -1,0 +1,53 @@
+# Third-party licenses and source
+
+The root [Apache-2.0 license](LICENSE) covers original Subtract code,
+configuration, documentation, and artwork, except where identified otherwise.
+It does not relicense Ubuntu, Pop!_OS, COSMIC, third-party themes, fonts,
+application logos, or other upstream material. Original authors retain their
+copyrights. A dependency's presence does not make the whole operating system
+Apache-licensed.
+
+## Components integrated by this repository
+
+| Component | Upstream license | Integration and source |
+| --- | --- | --- |
+| libcosmic | MPL-2.0 | Used by Subtract Settings. The current settings lockfile selects [009fb9d4138f25615122c4ccc42d025472da9cdd](https://github.com/pop-os/libcosmic/tree/009fb9d4138f25615122c4ccc42d025472da9cdd). The proposal in `patches/libcosmic-traffic-lights.patch` modifies MPL-covered source and remains under MPL-2.0. See [license](LICENSES/MPL-2.0.txt). |
+| cosmic-applets | GPL-3.0-only | The optional dock applets derive from [cb3ea91](https://github.com/pop-os/cosmic-applets/tree/cb3ea91), modified by `patches/cosmic-applets-symmetric-dock.patch`. The patch and resulting applets remain GPL-3.0-only. See [license](LICENSES/GPL-3.0.txt). |
+| MacTahoe icon and cursor themes | GPL-3.0 | `subtract-icons` uses [839848b9a8a38a92a6936e30c4abe35cc6f2546d](https://github.com/vinceliuice/MacTahoe-icon-theme/tree/839848b9a8a38a92a6936e30c4abe35cc6f2546d). Glass variants derived from these assets retain the upstream GPL terms. The Python transformation tool is original Subtract code; that does not change the license of transformed artwork. See [license](LICENSES/GPL-3.0.txt) and upstream notices. |
+| MacTahoe GTK theme | MIT | The optional GTK installer downloads themes from [vinceliuice/MacTahoe-gtk-theme](https://github.com/vinceliuice/MacTahoe-gtk-theme). Preserve its [WhiteSur Developers copyright and MIT notice](LICENSES/MacTahoe-MIT.txt). The installer currently follows upstream `main`; inspect the exact downloaded version before redistributing it. |
+| WayVNC 0.10.2 | ISC | [Source](https://github.com/any1/wayvnc/tree/v0.10.2), [copyright and license](LICENSES/WayVNC-ISC.txt). Built into the optional private VNC runtime. |
+| NeatVNC 1.0.4 | ISC | [Source](https://github.com/any1/neatvnc/tree/v1.0.4), [copyright and license](LICENSES/NeatVNC-ISC.txt). Modified by `patches/neatvnc-async-resize.patch`; preserve the upstream notice with modified copies. |
+| AML 1.0.0 | ISC | [Source](https://github.com/any1/aml/tree/v1.0.0), [copyright and license](LICENSES/AML-ISC.txt). Built into the optional private VNC runtime. |
+
+These entries describe the directly integrated components, not an exhaustive
+license inventory of every transitive Rust dependency or Ubuntu package.
+`settings/Cargo.lock`, upstream manifests, and the installed distribution's
+package copyright files identify additional dependencies and their terms.
+
+## Redistributing builds
+
+Include Subtract's `LICENSE` and `NOTICE`, and preserve each included component's
+copyright, attribution, and license notices. Follow the applicable source
+requirements as well:
+
+- For GPL-covered dock applets and derived icon assets, supply the corresponding
+  source, including the applicable upstream revision, modifications, and build
+  instructions, using a distribution method allowed by GPLv3 section 6. A link
+  to this repository alone does not contain all upstream source.
+- For MPL-covered libcosmic code and modifications, keep covered source under
+  MPL-2.0 and tell recipients how to obtain that source. Original Subtract
+  Settings files may remain Apache-2.0.
+- Keep MIT and ISC copyright and permission notices with redistributed copies.
+
+A binary release needs its own dependency notices and source distribution;
+this document is not a substitute for those release artifacts. Do not describe
+all bundled packages as Apache-2.0 or remove upstream license notices.
+
+## Names, logos, and wallpapers
+
+Third-party product names and application logos identify their respective
+products and do not imply endorsement. Apache-2.0 does not grant third-party
+trademark rights. The optional GTK installer also downloads upstream wallpapers;
+verify rights for those individual assets before including them in a separate
+redistribution. A repository's software license alone does not establish rights
+to third-party artwork included there.

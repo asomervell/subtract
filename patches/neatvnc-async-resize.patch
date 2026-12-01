@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: ISC
+# Subtract modifications: Copyright 2026 Andrew Somervell
+# Upstream copyright and license notices remain in force.
+
 diff --git a/include/client.h b/include/client.h
 index d51ec87..fdae00f 100644
 --- a/include/client.h
