@@ -2,7 +2,7 @@
 
 **A beautiful, clean palette for your desktop.**
 
-Soft paper whites, deep stone grays, and clear typography across your windows, panels, and dock. Built for COSMIC.
+Soft paper whites, deep stone grays, and clear typography across your windows, panels, and dock. Built for software producers.
 
 ---
 
