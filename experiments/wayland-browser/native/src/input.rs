@@ -36,6 +36,11 @@ pub(crate) struct WindowInput {
     modifiers: ModifiersState,
 }
 
+pub(crate) enum ForwardedInput {
+    Press(u8),
+    Scroll { queued: bool },
+}
+
 impl WindowInput {
     pub(crate) fn handle(
         &mut self,
@@ -45,7 +50,7 @@ impl WindowInput {
         size: (u32, u32),
         event: WindowEvent,
         #[cfg(target_os = "macos")] native_clipboard: bool,
-    ) -> Option<u8> {
+    ) -> Option<ForwardedInput> {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 #[cfg(target_os = "macos")]
@@ -61,13 +66,16 @@ impl WindowInput {
                 connection.send(Input::PointerLeave { id });
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                return self.button(id, connection, button, state);
+                return self
+                    .button(id, connection, button, state)
+                    .map(ForwardedInput::Press);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some((x, y)) = self.point {
                     let delta_y = scroll_distance(delta, window.scale_factor());
                     if delta_y.is_finite() && delta_y != 0.0 {
-                        connection.send(Input::Scroll { id, x, y, delta_y });
+                        let queued = connection.send(Input::Scroll { id, x, y, delta_y });
+                        return Some(ForwardedInput::Scroll { queued });
                     }
                 }
             }

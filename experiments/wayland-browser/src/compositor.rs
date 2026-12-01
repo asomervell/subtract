@@ -18,8 +18,8 @@ use std::{
 use anyhow::{Context, Result};
 use smithay::{
     backend::renderer::{pixman::PixmanRenderer, utils::on_commit_buffer_handler},
-    delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_decoration,
-    delegate_xdg_shell,
+    delegate_compositor, delegate_fractional_scale, delegate_output, delegate_seat, delegate_shm,
+    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
     desktop::{
         WindowSurfaceType,
         utils::{bbox_from_surface_tree, under_from_surface_tree},
@@ -41,6 +41,9 @@ use smithay::{
             CompositorClientState, CompositorHandler, CompositorState, get_parent,
             send_surface_state, with_states,
         },
+        fractional_scale::{
+            FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
+        },
         output::OutputHandler,
         shell::xdg::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
@@ -48,6 +51,7 @@ use smithay::{
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         shm::{ShmHandler, ShmState},
+        viewporter::ViewporterState,
     },
 };
 use subtract_scene::MAX_SURFACE_SIZE;
@@ -68,6 +72,8 @@ pub(crate) struct Desktop {
     shell: XdgShellState,
     seats: SeatState<Self>,
     output: Output,
+    _viewporter: ViewporterState,
+    _fractional_scale: FractionalScaleManagerState,
     _decorations: XdgDecorationState,
     clipboard: clipboard::Clipboard,
     native_controller: Option<u64>,
@@ -97,6 +103,17 @@ impl BufferHandler for Desktop {
 impl ShmHandler for Desktop {
     fn shm_state(&self) -> &ShmState {
         &self.shm
+    }
+}
+
+impl FractionalScaleHandler for Desktop {
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        // Firefox uses a viewport for its content subsurface even at an integer scale.
+        with_states(&surface, |states| {
+            with_fractional_scale(states, |state| {
+                state.set_preferred_scale(f64::from(self.raster_scale));
+            });
+        });
     }
 }
 
@@ -239,9 +256,11 @@ fn configure_decoration(toplevel: ToplevelSurface, mode: DecorationMode) {
 }
 
 delegate_compositor!(Desktop);
+delegate_fractional_scale!(Desktop);
 delegate_output!(Desktop);
 delegate_seat!(Desktop);
 delegate_shm!(Desktop);
+delegate_viewporter!(Desktop);
 delegate_xdg_shell!(Desktop);
 delegate_xdg_decoration!(Desktop);
 
@@ -318,6 +337,8 @@ impl Desktop {
             },
             shm: ShmState::new::<Self>(display, vec![]),
             shell: XdgShellState::new::<Self>(display),
+            _viewporter: ViewporterState::new::<Self>(display),
+            _fractional_scale: FractionalScaleManagerState::new::<Self>(display),
             _decorations: XdgDecorationState::new::<Self>(display),
             clipboard: clipboard::Clipboard::new(display),
             native_controller: None,

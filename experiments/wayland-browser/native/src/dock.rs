@@ -21,7 +21,10 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-use crate::{clipboard::Clipboard, protocol::Window as RemoteWindow};
+use crate::{
+    clipboard::Clipboard,
+    protocol::{LaunchableApp, Window as RemoteWindow},
+};
 
 fn install(target: &panel::DockTarget) -> Result<()> {
     let main = MainThreadMarker::new().context("install the Window menu on the AppKit thread")?;
@@ -140,6 +143,12 @@ impl WindowChrome {
         if window.integrated_header || (legacy_grok && window.app_id.as_deref() == Some("grok-bot"))
         {
             Self::Integrated
+        } else if window
+            .app_id
+            .as_deref()
+            .is_some_and(|id| LaunchableApp::Firefox.matches(id))
+        {
+            Self::Titled
         } else if window.client_decorated {
             Self::Untitled
         } else {
@@ -249,5 +258,15 @@ mod tests {
             assert_eq!(WindowChrome::select(&window, false), WindowChrome::Titled);
             assert_eq!(WindowChrome::select(&window, true), expected);
         }
+    }
+
+    #[test]
+    fn firefox_keeps_a_native_titlebar_above_its_tab_row() {
+        let window: RemoteWindow = serde_json::from_value(serde_json::json!({
+            "id": 2, "title": "Firefox", "width": 1204, "height": 772,
+            "app_id": "firefox-esr", "client_decorated": true
+        }))
+        .expect("decode a Firefox window with a client-rendered tab row");
+        assert_eq!(WindowChrome::select(&window, false), WindowChrome::Titled);
     }
 }

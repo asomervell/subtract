@@ -24,16 +24,14 @@ impl AppsMenu {
             let title = ns_string!("Apps");
             let menu = NSMenu::initWithTitle(main.alloc(), title);
             menu.setAutoenablesItems(false);
-            let mut index: isize = 0;
             let commands = LaunchableApp::KNOWN.map(|app| {
                 let item = menu.addItemWithTitle_action_keyEquivalent(
-                    label(app),
+                    &NSString::from_str(label(app)),
                     Some(sel!(subtractOpenApp:)),
                     ns_string!(""),
                 );
-                item.setTag(index);
+                item.setTag(app as isize);
                 item.setTarget(Some(target));
-                index += 1;
                 item
             });
             let entry = NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -61,26 +59,16 @@ impl AppsMenu {
             self.entry.setHidden(available.is_empty());
         }
     }
-
-    pub(super) fn contains(&self, app: LaunchableApp) -> bool {
-        LaunchableApp::KNOWN
-            .iter()
-            .position(|known| *known == app)
-            .is_some_and(|index| {
-                // SAFETY: This AppKit menu item is retained on the main thread.
-                unsafe { self.commands[index].isEnabled() }
-            })
-    }
 }
 
-fn label(app: LaunchableApp) -> &'static NSString {
+pub(super) fn label(app: LaunchableApp) -> &'static str {
     match app {
-        LaunchableApp::Editor => ns_string!("COSMIC Text Editor"),
-        LaunchableApp::Files => ns_string!("COSMIC Files"),
-        LaunchableApp::Terminal => ns_string!("COSMIC Terminal"),
-        LaunchableApp::GrokBot => ns_string!("Grok Bot"),
-        LaunchableApp::OhMyPi => ns_string!("Oh My Pi"),
-        LaunchableApp::Firefox => ns_string!("Firefox"),
+        LaunchableApp::Editor => "COSMIC Text Editor",
+        LaunchableApp::Files => "COSMIC Files",
+        LaunchableApp::Terminal => "COSMIC Terminal",
+        LaunchableApp::GrokBot => "Grok Bot",
+        LaunchableApp::OhMyPi => "Oh My Pi",
+        LaunchableApp::Firefox => "Firefox",
         LaunchableApp::Unknown => unreachable!("only known applications have menu items"),
     }
 }

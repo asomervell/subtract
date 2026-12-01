@@ -67,6 +67,7 @@ for app in CosmicEdit CosmicFiles CosmicTerm; do
 done
 package_icon grok-bot.png grok-bot.png
 package_icon oh-my-pi.svg oh-my-pi.png
+package_icon firefox-esr.png firefox-esr.png
 
 codesign --force --sign - "$bundle"
 printf '%s\n' "$bundle"

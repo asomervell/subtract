@@ -23,7 +23,7 @@ use winit::{platform::macos::ActiveEventLoopExtMacOS, window::Theme};
 
 use crate::{
     clipboard::Clipboard,
-    input::WindowInput,
+    input::{ForwardedInput, WindowInput},
     latency::Latency,
     layout::Layout,
     protocol::{Frame, Input, SceneUpdate, Update, Window as RemoteWindow},
@@ -162,7 +162,7 @@ impl Workspace {
                 #[cfg(target_os = "macos")]
                 {
                     self.native_clipboard = native_clipboard;
-                    if let Some(dock) = &self.dock {
+                    if let Some(dock) = &mut self.dock {
                         dock.update_launchers(&launchable_apps);
                     }
                 }
@@ -186,9 +186,10 @@ impl Workspace {
             }
             Update::Frame(frame) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&frame.id) {
+                    let upload_started = timing.as_ref().map(|_| Instant::now());
                     let revealed = window.apply_frame(renderer, &frame)?;
-                    if let Some(timing) = timing {
-                        window.latency.updated(&frame, timing);
+                    if let Some((timing, started)) = timing.zip(upload_started) {
+                        window.latency.updated(&frame, timing, started.elapsed());
                     }
                     if revealed {
                         self.update_window_switcher();
@@ -297,12 +298,12 @@ impl Workspace {
     fn disconnected(&mut self, reason: &str) {
         self.awaiting_state = true;
         #[cfg(target_os = "macos")]
-        if let Some(dock) = &self.dock {
+        if let Some(dock) = &mut self.dock {
             dock.update_launchers(&[]);
         }
         for window in self.windows.values_mut() {
             window.input = WindowInput::default();
-            window.latency = Latency::default();
+            window.latency.reset();
             window.scene_presentation = None;
             window.last_resize_sent = None;
             window.popups.clear();
@@ -311,6 +312,7 @@ impl Workspace {
                 .set_title(&format!("{} · Reconnecting", window.title));
             window.window.request_redraw();
         }
+        self.update_window_switcher();
         eprintln!("Wayland session disconnected: {reason}");
     }
 
@@ -397,13 +399,16 @@ impl Workspace {
             WindowEvent::RedrawRequested => {
                 let renderer = self.renderer.as_ref().context("renderer has not started")?;
                 let content = window.content.iter().map(|(_, layer)| layer);
+                let draw_started = self.trace_latency.then(Instant::now);
                 if window.surface.draw(
                     renderer,
                     window.size,
                     window.scene.as_ref().map(|(_, scene)| scene),
                     content.chain(window.popups.values()),
                 )? {
-                    window.latency.presented(id);
+                    if let Some(started) = draw_started {
+                        window.latency.presented(id, started);
+                    }
                     if let Some(presentation) = window.scene_presentation.take() {
                         presentation.presented(id);
                     }
@@ -412,7 +417,7 @@ impl Workspace {
             event if !self.awaiting_state => {
                 if let Some(connection) = &self.connection {
                     let event_time = self.trace_latency.then(Instant::now);
-                    let press = window.input.handle(
+                    let forwarded = window.input.handle(
                         id,
                         connection,
                         &window.window,
@@ -421,8 +426,13 @@ impl Workspace {
                         #[cfg(target_os = "macos")]
                         self.native_clipboard,
                     );
-                    if let Some((button, time)) = press.zip(event_time) {
-                        window.latency.pressed(button, time);
+                    if let Some((input, time)) = forwarded.zip(event_time) {
+                        match input {
+                            ForwardedInput::Press(button) => window.latency.pressed(button, time),
+                            ForwardedInput::Scroll { queued } => {
+                                window.latency.scrolled(id, queued, time);
+                            }
+                        }
                     }
                 }
             }

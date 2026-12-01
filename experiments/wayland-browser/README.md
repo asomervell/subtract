@@ -108,6 +108,24 @@ to Metal, and a right-click with the next popup update. Test with isolated
 clicks on a settled window. The display's refresh adds time after submission.
 Set `SUBTRACT_LEGACY_FRAMES=1` to compare the full-frame protocol.
 
+For a scroll trace, launch the signed Mac app against your local container.
+Quit any other Subtract Workspace client for that endpoint first with
+Option–Command–Q so the trace client owns the Wayland input seat.
+
+```sh
+trace=$(mktemp "$HOME/Desktop/Subtract-scroll.XXXXXX")
+open -n --env SUBTRACT_LATENCY_TRACE=1 --stderr "$trace" \
+  'experiments/wayland-browser/native/target/Subtract Workspace.app' \
+  --args --endpoint http://127.0.0.1:19411
+printf '%s\n' "$trace"
+```
+
+Pause briefly, then scroll in one app for 10–15 seconds. Quit the Mac client
+and attach the trace. It records wheel input queueing, frame arrival and Metal
+submission cadence, tile decoding and upload, and bytes. The input-to-frame
+pairing is an estimate. `SUBTRACT_LATENCY_TRACE=1` on the compositor process
+also records software paint and PNG encoding durations in its container logs.
+
 ## Draw an app on the client
 
 The optional Scene Editor runs its document, input, and layout in the Linux
@@ -242,10 +260,10 @@ close, with any save confirmation handled by the Linux app. Option–Command–Q
 quits the Mac client and leaves the Linux session running. Use the red button
 to close a remote window from the browser.
 
-In the native COSMIC preview, choose an app from the **Apps** menu to reopen
-it in the existing Linux session. The menu stays available when every remote
-window is closed. Click the Subtract Workspace icon in the macOS Dock if the
-menu bar belongs to another app.
+In the native COSMIC preview, click an app in the Subtract Dock to focus its
+window or reopen it in the existing Linux session. Apps advertised by the session
+stay in the Dock and the **Apps** menu after every remote window is closed.
+Click the Subtract Workspace icon in the macOS Dock to bring Subtract forward.
 
 Seamless sessions ask cooperating Wayland and GTK apps to leave window
 controls to the shell. The pinned Grok build retains three app-drawn controls

@@ -62,6 +62,7 @@ pub(crate) enum Event {
 #[derive(Debug)]
 pub(crate) struct UpdateTiming {
     pub(crate) received: Instant,
+    pub(crate) decode_queued_for: Duration,
     pub(crate) decoded_in: Duration,
     pub(crate) encoded_bytes: usize,
 }
@@ -360,6 +361,7 @@ fn decode(incoming: Incoming) -> Result<(Update, Option<UpdateTiming>)> {
         .zip(started)
         .map(|(received, started)| UpdateTiming {
             received,
+            decode_queued_for: started.duration_since(received),
             decoded_in: started.elapsed(),
             encoded_bytes,
         });

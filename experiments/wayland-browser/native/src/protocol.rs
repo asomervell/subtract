@@ -160,7 +160,7 @@ pub(crate) enum Input {
 }
 
 #[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LaunchableApp {
     Editor,

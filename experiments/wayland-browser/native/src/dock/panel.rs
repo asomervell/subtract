@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     env,
     path::{Path, PathBuf},
@@ -7,15 +8,19 @@ use std::{
 use anyhow::{Context, Result};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityButtonRole, NSApplication, NSBackingStoreType, NSButton,
-    NSCellImagePosition, NSColor, NSImage, NSMenuItem, NSPanel, NSScreen, NSScrollView,
-    NSScrollerStyle, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAccessibility, NSAccessibilityButtonRole, NSApplication,
+    NSApplicationDidBecomeActiveNotification, NSBackingStoreType, NSButton, NSCellImagePosition,
+    NSColor, NSImage, NSMenuItem, NSPanel, NSScreen, NSScrollView, NSScrollerStyle, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
-use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{
+    MainThreadMarker, NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect, NSSize,
+    NSString, ns_string,
+};
 use winit::{event_loop::EventLoopProxy, window::Theme};
 
-use super::apps::AppsMenu;
+use super::apps::{AppsMenu, label};
 use crate::{protocol::LaunchableApp, session::Event};
 
 const APP_ICON_SIZE: f64 = 36.0;
@@ -37,7 +42,9 @@ pub(crate) struct Dock {
     panel: Retained<NSPanel>,
     scroll: Retained<NSScrollView>,
     document: Retained<NSView>,
-    buttons: BTreeMap<u32, DockButton>,
+    buttons: BTreeMap<DockItem, DockButton>,
+    window_items: BTreeMap<u32, DockItem>,
+    launchers: BTreeSet<LaunchableApp>,
     icons: BTreeMap<AppIcon, IconImages>,
     target: Retained<DockTarget>,
     focused: Option<u32>,
@@ -52,12 +59,24 @@ struct DockButton {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum DockItem {
+    App(LaunchableApp),
+    Window(u32),
+}
+
+struct DockContent<'a> {
+    title: &'a str,
+    icon: AppIcon,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum AppIcon {
     Editor,
     Files,
     Terminal,
     Grok,
     OhMyPi,
+    Firefox,
     Generic,
 }
 
@@ -65,6 +84,12 @@ enum AppIcon {
 struct IconImages {
     light: Option<Retained<NSImage>>,
     dark: Option<Retained<NSImage>>,
+}
+
+pub(super) struct DockTargetIvars {
+    proxy: EventLoopProxy<Event>,
+    panel: Retained<NSPanel>,
+    has_items: Cell<bool>,
 }
 
 declare_class!(
@@ -79,7 +104,7 @@ declare_class!(
     }
 
     impl DeclaredClass for DockTarget {
-        type Ivars = EventLoopProxy<Event>;
+        type Ivars = DockTargetIvars;
     }
 
     // SAFETY: The Dock buttons and application menu specify the matching selector and sender.
@@ -89,24 +114,30 @@ declare_class!(
             // SAFETY: The sender is a live NSButton on the AppKit thread.
             let id = unsafe { sender.tag() };
             if let Ok(id) = u32::try_from(id) {
-                let _ = self.ivars().send_event(Event::ActivateWindow(id));
+                let _ = self.ivars().proxy.send_event(Event::ActivateWindow(id));
             }
         }
 
         #[method(subtractCloseFocusedWindow:)]
         fn close_focused_window(&self, _sender: &NSMenuItem) {
-            let _ = self.ivars().send_event(Event::CloseFocusedWindow);
+            let _ = self.ivars().proxy.send_event(Event::CloseFocusedWindow);
         }
 
         #[method(subtractOpenApp:)]
         fn open_app(&self, sender: &NSMenuItem) {
             // SAFETY: The sender is a live NSMenuItem on AppKit's main thread.
-            let tag = unsafe { sender.tag() };
-            if let Ok(index) = usize::try_from(tag)
-                && let Some(&app) = LaunchableApp::KNOWN.get(index)
-            {
-                let _ = self.ivars().send_event(Event::OpenApp(app));
-            }
+            self.open_app_tag(unsafe { sender.tag() });
+        }
+
+        #[method(subtractOpenDockApp:)]
+        fn open_dock_app(&self, sender: &NSButton) {
+            // SAFETY: The sender is a live NSButton on AppKit's main thread.
+            self.open_app_tag(unsafe { sender.tag() });
+        }
+
+        #[method(subtractWorkspaceActivated:)]
+        fn workspace_activated(&self, _notification: &NSNotification) {
+            self.show_panel();
         }
 
         #[method(subtractToggleClipboard:)]
@@ -120,15 +151,36 @@ declare_class!(
     }
 );
 
+impl DockTarget {
+    fn open_app_tag(&self, tag: isize) {
+        if let Some(app) = LaunchableApp::KNOWN
+            .into_iter()
+            .find(|&app| app as isize == tag)
+        {
+            let _ = self.ivars().proxy.send_event(Event::OpenApp(app));
+        }
+    }
+
+    fn show_panel(&self) {
+        if self.ivars().has_items.get() {
+            self.ivars().panel.orderFront(None);
+        }
+    }
+}
+
 impl Dock {
     pub(crate) fn new(proxy: EventLoopProxy<Event>) -> Result<Self> {
         let main = MainThreadMarker::new().context("create the Dock on the AppKit thread")?;
         let bounds = rect(0.0, 0.0, DOCK_HEIGHT, DOCK_HEIGHT);
-        let target = main.alloc::<DockTarget>().set_ivars(proxy);
         // SAFETY: All objects are initialized and configured on the AppKit thread.
         let (panel, effect, scroll, document, target) = unsafe {
-            let target: Retained<DockTarget> = msg_send_id![super(target), init];
             let panel = make_panel(main, bounds);
+            let target = main.alloc::<DockTarget>().set_ivars(DockTargetIvars {
+                proxy,
+                panel: panel.clone(),
+                has_items: Cell::new(false),
+            });
+            let target: Retained<DockTarget> = msg_send_id![super(target), init];
             let effect = NSVisualEffectView::initWithFrame(main.alloc(), bounds);
             effect.setMaterial(NSVisualEffectMaterial::Popover);
             effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
@@ -151,12 +203,24 @@ impl Dock {
         }
         super::install(&target)?;
         let apps_menu = AppsMenu::install(main, &target)?;
+        // SAFETY: NSApplication posts its activation notification on this thread. The
+        // target accepts NSNotification and Dock unregisters it before dropping the target.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                target.as_ref(),
+                sel!(subtractWorkspaceActivated:),
+                Some(NSApplicationDidBecomeActiveNotification),
+                Some(NSApplication::sharedApplication(main).as_ref()),
+            );
+        }
         Ok(Self {
             apps_menu,
             panel,
             scroll,
             document,
             buttons: BTreeMap::new(),
+            window_items: BTreeMap::new(),
+            launchers: BTreeSet::new(),
             icons: load_icons(main),
             target,
             focused: None,
@@ -164,39 +228,47 @@ impl Dock {
         })
     }
 
-    pub(crate) fn update_launchers(&self, available: &[LaunchableApp]) {
+    pub(crate) fn update_launchers(&mut self, available: &[LaunchableApp]) {
+        self.launchers = LaunchableApp::KNOWN
+            .into_iter()
+            .filter(|app| available.contains(app))
+            .collect();
         self.apps_menu.update(available);
     }
 
     pub(crate) fn can_open(&self, app: LaunchableApp) -> bool {
-        self.apps_menu.contains(app)
+        self.launchers.contains(&app)
     }
 
     pub(crate) fn sync<'a>(&mut self, windows: impl Iterator<Item = DockWindow<'a>>) {
-        let mut live = BTreeSet::new();
+        let (entries, window_items) = dock_items(&self.launchers, windows);
+        self.window_items = window_items;
+        let selected = self
+            .focused
+            .and_then(|id| self.window_items.get(&id).copied());
         let main = MainThreadMarker::from(&*self.panel);
-        for window in windows {
-            live.insert(window.id);
-            let icon = icon_for(window.app_id, window.title);
-            if self
+        self.buttons.retain(|item, _| entries.contains_key(item));
+        for (item, content) in entries {
+            let DockContent { title, icon } = content;
+            if let Some(button) = self
                 .buttons
-                .get(&window.id)
-                .is_some_and(|button| button.title == window.title && button.icon == icon)
+                .get(&item)
+                .filter(|button| button.title == title && button.icon == icon)
             {
+                button.set_focused(selected == Some(item));
                 continue;
             }
-            let button = DockButton::new(main, &self.target, &window, icon);
+            let button = DockButton::new(main, &self.target, item, content);
             button.set_icon(
                 self.icons
                     .get(&icon)
                     .and_then(|images| images.for_theme(self.theme)),
             );
-            button.set_focused(self.focused == Some(window.id));
+            button.set_focused(selected == Some(item));
             // SAFETY: Both objects are live views on the AppKit thread.
             unsafe { self.document.addSubview(&button.button) };
-            self.buttons.insert(window.id, button);
+            self.buttons.insert(item, button);
         }
-        self.buttons.retain(|id, _| live.contains(id));
         self.layout();
     }
 
@@ -205,13 +277,14 @@ impl Dock {
             return;
         }
         self.theme = theme;
-        for (&id, button) in &self.buttons {
+        let selected = self.focused.and_then(|id| self.window_items.get(&id));
+        for (item, button) in &self.buttons {
             button.set_icon(
                 self.icons
                     .get(&button.icon)
                     .and_then(|images| images.for_theme(theme)),
             );
-            button.set_focused(self.focused == Some(id));
+            button.set_focused(selected == Some(item));
         }
     }
 
@@ -221,12 +294,17 @@ impl Dock {
         }
         if let Some(previous) = self
             .focused
-            .and_then(|previous| self.buttons.get(&previous))
+            .and_then(|previous| self.window_items.get(&previous))
+            .and_then(|item| self.buttons.get(item))
         {
             previous.set_focused(false);
         }
         self.focused = Some(id);
-        if let Some(button) = self.buttons.get(&id) {
+        if let Some(button) = self
+            .window_items
+            .get(&id)
+            .and_then(|item| self.buttons.get(item))
+        {
             button.set_focused(true);
         }
         self.layout();
@@ -234,7 +312,9 @@ impl Dock {
 
     fn layout(&self) {
         let main = MainThreadMarker::from(&*self.panel);
-        let Some(screen) = NSScreen::mainScreen(main).filter(|_| !self.buttons.is_empty()) else {
+        let screen = NSScreen::mainScreen(main).filter(|_| !self.buttons.is_empty());
+        self.target.ivars().has_items.set(screen.is_some());
+        let Some(screen) = screen else {
             self.panel.orderOut(None);
             return;
         };
@@ -257,46 +337,99 @@ impl Dock {
                 ));
             }
             if !self.panel.isVisible() && NSApplication::sharedApplication(main).isActive() {
-                self.panel.orderFront(None);
+                self.target.show_panel();
             }
         }
     }
+}
+
+impl Drop for Dock {
+    fn drop(&mut self) {
+        // SAFETY: The observer is the same retained target registered on the AppKit thread.
+        unsafe { NSNotificationCenter::defaultCenter().removeObserver(self.target.as_ref()) };
+    }
+}
+
+impl DockItem {
+    fn for_window(window: &DockWindow<'_>, launchers: &BTreeSet<LaunchableApp>) -> Self {
+        window
+            .app_id
+            .and_then(|app_id| launchers.iter().find(|app| app.matches(app_id)))
+            .map_or(Self::Window(window.id), |&app| Self::App(app))
+    }
+}
+
+fn dock_items<'a>(
+    launchers: &BTreeSet<LaunchableApp>,
+    windows: impl Iterator<Item = DockWindow<'a>>,
+) -> (BTreeMap<DockItem, DockContent<'a>>, BTreeMap<u32, DockItem>) {
+    let mut entries: BTreeMap<_, _> = launchers
+        .iter()
+        .map(|&app| {
+            (
+                DockItem::App(app),
+                DockContent {
+                    title: label(app),
+                    icon: AppIcon::from(app),
+                },
+            )
+        })
+        .collect();
+    let mut window_items = BTreeMap::new();
+    for window in windows {
+        let item = DockItem::for_window(&window, launchers);
+        window_items.insert(window.id, item);
+        if let DockItem::Window(_) = item {
+            entries.insert(
+                item,
+                DockContent {
+                    title: window.title,
+                    icon: icon_for(window.app_id, window.title),
+                },
+            );
+        }
+    }
+    (entries, window_items)
 }
 
 impl DockButton {
     fn new(
         main: MainThreadMarker,
         target: &DockTarget,
-        window: &DockWindow<'_>,
-        icon: AppIcon,
+        item: DockItem,
+        DockContent { title, icon }: DockContent<'_>,
     ) -> Self {
-        let title = NSString::from_str(window.title);
+        let button_title = NSString::from_str(title);
+        let (tag, action) = match item {
+            DockItem::App(app) => (app as isize, sel!(subtractOpenDockApp:)),
+            DockItem::Window(id) => (id as isize, sel!(subtractActivateWindow:)),
+        };
         // SAFETY: The button target outlives all buttons and the action accepts NSButton.
         let (button, fallback) = unsafe {
             let button = NSButton::buttonWithTitle_target_action(
-                &title,
+                &button_title,
                 Some(target),
-                Some(sel!(subtractActivateWindow:)),
+                Some(action),
                 main,
             );
             let fallback = NSImage::imageWithSystemSymbolName_accessibilityDescription(
                 &NSString::from_str(icon.symbol()),
-                Some(&title),
+                Some(&button_title),
             );
             if let Some(image) = &fallback {
                 image.setSize(NSSize::new(FALLBACK_ICON_SIZE, FALLBACK_ICON_SIZE));
                 image.setTemplate(true);
             }
             button.setBordered(false);
-            button.setTag(window.id as isize);
-            button.setToolTip(Some(&title));
+            button.setTag(tag);
+            button.setToolTip(Some(&button_title));
             button.setAccessibilityRole(Some(NSAccessibilityButtonRole));
-            button.setAccessibilityLabel(Some(&title));
+            button.setAccessibilityLabel(Some(&button_title));
             (button, fallback)
         };
         Self {
             button,
-            title: window.title.to_owned(),
+            title: title.to_owned(),
             icon,
             fallback,
         }
@@ -371,12 +504,13 @@ fn make_panel(main: MainThreadMarker, bounds: NSRect) -> Retained<NSPanel> {
 }
 
 impl AppIcon {
-    const BUNDLED: [Self; 5] = [
+    const BUNDLED: [Self; 6] = [
         Self::Editor,
         Self::Files,
         Self::Terminal,
         Self::Grok,
         Self::OhMyPi,
+        Self::Firefox,
     ];
 
     fn symbol(self) -> &'static str {
@@ -386,6 +520,7 @@ impl AppIcon {
             Self::Terminal => "terminal",
             Self::Grok => "sparkles",
             Self::OhMyPi => "chevron.left.forwardslash.chevron.right",
+            Self::Firefox => "globe",
             Self::Generic => "macwindow",
         }
     }
@@ -397,6 +532,7 @@ impl AppIcon {
             Self::Terminal => "com.system76.CosmicTerm.png",
             Self::Grok => return Some(PathBuf::from("grok-bot.png")),
             Self::OhMyPi => return Some(PathBuf::from("oh-my-pi.png")),
+            Self::Firefox => return Some(PathBuf::from("firefox-esr.png")),
             Self::Generic => return None,
         };
         let scheme = match theme {
@@ -404,6 +540,20 @@ impl AppIcon {
             Theme::Light => "light",
         };
         Some(Path::new(scheme).join(file))
+    }
+}
+
+impl From<LaunchableApp> for AppIcon {
+    fn from(app: LaunchableApp) -> Self {
+        match app {
+            LaunchableApp::Editor => Self::Editor,
+            LaunchableApp::Files => Self::Files,
+            LaunchableApp::Terminal => Self::Terminal,
+            LaunchableApp::GrokBot => Self::Grok,
+            LaunchableApp::OhMyPi => Self::OhMyPi,
+            LaunchableApp::Firefox => Self::Firefox,
+            LaunchableApp::Unknown => Self::Generic,
+        }
     }
 }
 
@@ -505,7 +655,32 @@ fn frames(visible: NSRect, count: usize) -> (NSRect, NSRect) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppIcon, Theme, frames, icon_for, rect};
+    use super::{
+        AppIcon, DockItem, DockWindow, LaunchableApp, Theme, dock_items, frames, icon_for, rect,
+    };
+
+    #[test]
+    fn grok_keeps_the_same_dock_item_before_and_after_all_windows_close() {
+        let available = [LaunchableApp::GrokBot].into();
+        let window = |id| DockWindow {
+            id,
+            title: "Settings",
+            app_id: Some("grok-bot"),
+        };
+        let pinned = DockItem::App(LaunchableApp::GrokBot);
+        for ids in [&[1, 2][..], &[][..], &[3][..]] {
+            let (items, window_items) = dock_items(&available, ids.iter().copied().map(window));
+            assert_eq!(items.keys().copied().collect::<Vec<_>>(), [pinned]);
+            assert_eq!(items[&pinned].title, "Grok Bot");
+            assert_eq!(window_items.len(), ids.len());
+            assert!(window_items.values().all(|&item| item == pinned));
+        }
+        let (items, _) = dock_items(&[].into(), std::iter::once(window(3)));
+        assert_eq!(
+            items.keys().copied().collect::<Vec<_>>(),
+            [DockItem::Window(3)]
+        );
+    }
 
     #[test]
     fn icons_prefer_app_identity_and_support_older_servers() {

@@ -24,7 +24,7 @@ use smithay::{
 
 use super::{
     Desktop, Layer, chrome,
-    encode::{RawFrame, RawSnapshot},
+    encode::{RawFrame, RawSnapshot, trace_start},
     scene, window_identity, with_app_id,
 };
 use crate::session::{SceneFrame, Window};
@@ -105,13 +105,29 @@ pub(super) fn refresh(
                     ..old.as_ref().clone()
                 })
             }
-            _ => paint(
-                renderer,
-                &layer,
-                bounds,
-                &desktop.chrome,
-                desktop.raster_scale,
-            ),
+            _ => {
+                let started = trace_start();
+                let frame = paint(
+                    renderer,
+                    &layer,
+                    bounds,
+                    &desktop.chrome,
+                    desktop.raster_scale,
+                );
+                if let (Ok(frame), Some(started)) = (&frame, started) {
+                    eprintln!(
+                        "wayland_paint window={} surface={} popup={} scale={} width={} height={} paint_copy_ms={:.2}",
+                        frame.id,
+                        frame.surface,
+                        frame.popup,
+                        frame.scale,
+                        frame.width,
+                        frame.height,
+                        started.elapsed().as_secs_f64() * 1_000.0,
+                    );
+                }
+                frame
+            }
         };
         match capture {
             Ok(frame) => {

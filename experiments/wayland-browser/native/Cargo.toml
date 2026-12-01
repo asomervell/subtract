@@ -48,7 +48,7 @@ objc2-app-kit = { version = "0.2.2", features = [
     "NSWindow",
     "objc2-quartz-core",
 ] }
-objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSObject", "NSString", "NSThread", "NSURL"] }
+objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSNotification", "NSObject", "NSString", "NSThread", "NSURL"] }
 objc2-quartz-core = { version = "0.2.2", features = ["CALayer"] }
 tempfile = "3"
 wgpu = { version = "30", default-features = false, features = ["metal"] }

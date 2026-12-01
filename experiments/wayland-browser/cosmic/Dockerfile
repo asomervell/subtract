@@ -101,7 +101,8 @@ RUN --mount=type=cache,target=/var/cache/subtract-toolkit,sharing=locked \
 FROM base AS workspace-browser
 USER root
 RUN --mount=type=bind,source=experiments/wayland-browser/cosmic/install-firefox.sh,target=/tmp/install-firefox.sh,readonly \
-    /bin/sh /tmp/install-firefox.sh
+    /bin/sh /tmp/install-firefox.sh \
+    && install -D -m 644 /usr/share/icons/hicolor/128x128/apps/firefox-esr.png /app/web/workspace-assets/icons/firefox-esr.png
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-firefox.sh /usr/local/bin/subtract-firefox
 COPY experiments/wayland-browser/cosmic/com.subtractos.Firefox.desktop /usr/share/applications/
 COPY experiments/wayland-browser/cosmic/browser-mimeapps.list /usr/local/share/subtract/browser-defaults/mimeapps.list

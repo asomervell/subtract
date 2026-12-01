@@ -1,15 +1,22 @@
-//! Estimate click-to-present submission latency for a single native window.
+//! Record click and scroll timing through native presentation submission.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use crate::{protocol::Frame, session::UpdateTiming};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
+const SCROLL_ACTIVITY: Duration = Duration::from_secs(2);
+const MAX_SCROLL_INPUTS: usize = 1024;
 
 #[derive(Default)]
 pub(crate) struct Latency {
     press: Option<Press>,
     response: Option<Response>,
+    scroll: ScrollTrace,
 }
 
 #[derive(Clone, Copy)]
@@ -27,12 +34,28 @@ struct Response {
 }
 
 impl Latency {
+    pub(crate) fn reset(&mut self) {
+        self.press = None;
+        self.response = None;
+        self.scroll.reset();
+    }
+
     pub(crate) fn pressed(&mut self, button: u8, time: Instant) {
         self.press = Some(Press { time, button });
         self.response = None;
     }
 
-    pub(crate) fn updated(&mut self, frame: &Frame, timing: UpdateTiming) {
+    pub(crate) fn scrolled(&mut self, window: u32, queued: bool, time: Instant) {
+        let input = self.scroll.record_input(queued, time);
+        eprintln!(
+            "wayland_scroll_input window={window} input={} at_ms={:.2} queued={queued}",
+            input.id,
+            trace_timestamp(time),
+        );
+    }
+
+    pub(crate) fn updated(&mut self, frame: &Frame, timing: UpdateTiming, upload_in: Duration) {
+        self.scroll.updated(frame, &timing, upload_in);
         let Some(press) = self.press else { return };
         let Some(elapsed) = timing.received.checked_duration_since(press.time) else {
             return;
@@ -59,11 +82,12 @@ impl Latency {
         });
     }
 
-    pub(crate) fn presented(&mut self, window: u32) {
+    pub(crate) fn presented(&mut self, window: u32, draw_started: Instant) {
+        let now = Instant::now();
+        self.scroll.presented(window, now, draw_started);
         let Some(response) = self.response.take() else {
             return;
         };
-        let now = Instant::now();
         let elapsed = now.duration_since(response.press.time);
         if elapsed > RESPONSE_TIMEOUT {
             return;
@@ -82,9 +106,238 @@ impl Latency {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ScrollInput {
+    id: u64,
+    time: Instant,
+}
+
+#[derive(Default)]
+struct ScrollTrace {
+    input_id: u64,
+    submission_id: u64,
+    inputs: VecDeque<ScrollInput>,
+    latest: Option<ScrollInput>,
+    batch: Option<ScrollBatch>,
+    last_submission: Option<Instant>,
+    last_receive: Option<Instant>,
+}
+
+struct ScrollBatch {
+    first_input: ScrollInput,
+    last_input: ScrollInput,
+    new_inputs: usize,
+    first_receive: Instant,
+    last_receive: Instant,
+    updates: usize,
+    regions: usize,
+    pixels: u64,
+    encoded_bytes: usize,
+    decode_queued_for: Duration,
+    decoded_in: Duration,
+    upload_in: Duration,
+}
+
+impl ScrollTrace {
+    fn reset(&mut self) {
+        self.inputs.clear();
+        self.latest = None;
+        self.batch = None;
+        self.last_submission = None;
+        self.last_receive = None;
+    }
+
+    fn record_input(&mut self, queued: bool, time: Instant) -> ScrollInput {
+        self.input_id += 1;
+        let input = ScrollInput {
+            id: self.input_id,
+            time,
+        };
+        if queued {
+            // Keep a bounded history even if the app never returns any frames.
+            while self.inputs.front().is_some_and(|input| {
+                time.duration_since(input.time) > SCROLL_ACTIVITY
+                    || self.inputs.len() == MAX_SCROLL_INPUTS
+            }) {
+                self.inputs.pop_front();
+            }
+            self.inputs.push_back(input);
+        }
+        input
+    }
+
+    fn updated(&mut self, frame: &Frame, timing: &UpdateTiming, upload_in: Duration) {
+        if frame.popup || frame.regions.is_empty() {
+            return;
+        }
+        let received = timing.received;
+        let mut first_input = None;
+        let mut new_inputs = 0;
+        // An input delivered to AppKit after this update was received cannot have caused it.
+        while self
+            .inputs
+            .front()
+            .is_some_and(|input| input.time <= received)
+        {
+            let Some(input) = self.inputs.pop_front() else {
+                break;
+            };
+            if received.duration_since(input.time) <= SCROLL_ACTIVITY {
+                first_input.get_or_insert(input);
+                self.latest = Some(input);
+                new_inputs += 1;
+            }
+        }
+        let Some(latest) = self
+            .latest
+            .filter(|input| received.duration_since(input.time) <= SCROLL_ACTIVITY)
+        else {
+            return;
+        };
+        let batch = self.batch.get_or_insert(ScrollBatch {
+            first_input: first_input.unwrap_or(latest),
+            last_input: latest,
+            new_inputs: 0,
+            first_receive: received,
+            last_receive: received,
+            updates: 0,
+            regions: 0,
+            pixels: 0,
+            encoded_bytes: 0,
+            decode_queued_for: Duration::ZERO,
+            decoded_in: Duration::ZERO,
+            upload_in: Duration::ZERO,
+        });
+        batch.last_input = latest;
+        batch.new_inputs += new_inputs;
+        batch.last_receive = received;
+        batch.updates += 1;
+        batch.regions += frame.regions.len();
+        batch.pixels += frame
+            .regions
+            .iter()
+            .map(|region| u64::from(region.width) * u64::from(region.height))
+            .sum::<u64>();
+        batch.encoded_bytes += timing.encoded_bytes;
+        batch.decode_queued_for += timing.decode_queued_for;
+        batch.decoded_in += timing.decoded_in;
+        batch.upload_in += upload_in;
+    }
+
+    fn presented(&mut self, window: u32, now: Instant, draw_started: Instant) {
+        let Some(batch) = self.batch.take() else {
+            return;
+        };
+        self.submission_id += 1;
+        eprintln!(
+            "wayland_scroll_present window={window} submission={} at_ms={:.2} first_candidate_input={} last_candidate_input={} new_inputs={} updates={} submit_gap_ms={} receive_gap_ms={} first_input_to_receive_ms={:.2} last_input_to_receive_ms={:.2} first_receive_to_submit_ms={:.2} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2} draw_submit_ms={:.2} regions={} pixels={} encoded_bytes={}",
+            self.submission_id,
+            trace_timestamp(now),
+            batch.first_input.id,
+            batch.last_input.id,
+            batch.new_inputs,
+            batch.updates,
+            cadence(self.last_submission, now),
+            cadence(self.last_receive, batch.last_receive),
+            ms(batch.first_receive.duration_since(batch.first_input.time)),
+            ms(batch.last_receive.duration_since(batch.last_input.time)),
+            ms(now.duration_since(batch.first_receive)),
+            ms(batch.decode_queued_for),
+            ms(batch.decoded_in),
+            ms(batch.upload_in),
+            ms(now.duration_since(draw_started)),
+            batch.regions,
+            batch.pixels,
+            batch.encoded_bytes,
+        );
+        self.last_submission = Some(now);
+        self.last_receive = Some(batch.last_receive);
+    }
+}
+
+fn cadence(previous: Option<Instant>, now: Instant) -> String {
+    previous
+        .map(|time| now.duration_since(time))
+        .filter(|interval| *interval <= SCROLL_ACTIVITY)
+        .map_or_else(
+            || "none".to_owned(),
+            |interval| format!("{:.2}", ms(interval)),
+        )
+}
+
+fn trace_timestamp(now: Instant) -> f64 {
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    ms(now.duration_since(*STARTED.get_or_init(|| now)))
+}
+
+fn ms(duration: Duration) -> f64 {
+    duration.as_secs_f64() * 1_000.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::Region;
+
+    #[test]
+    fn scroll_trace_matches_only_preceding_queued_inputs_and_batches_updates() {
+        let mut scroll = ScrollTrace::default();
+        let time = Instant::now();
+        let at = |ms| time + Duration::from_millis(ms);
+        let mut frame = Frame {
+            id: 7,
+            surface: 2,
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 4,
+            scale: 2,
+            popup: true,
+            reset: false,
+            regions: vec![Region {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 3,
+                rgba: vec![0; 24],
+            }],
+        };
+        let timing = |received| UpdateTiming {
+            received: at(received),
+            decode_queued_for: Duration::from_millis(2),
+            decoded_in: Duration::from_millis(3),
+            encoded_bytes: 40,
+        };
+
+        let first = scroll.record_input(true, at(10));
+        scroll.record_input(false, at(20));
+        let latest = scroll.record_input(true, at(30));
+        scroll.updated(&frame, &timing(15), Duration::from_millis(1));
+        assert!(scroll.batch.is_none(), "popup must not consume inputs");
+        frame.popup = false;
+        scroll.updated(&frame, &timing(9), Duration::from_millis(1));
+        assert!(scroll.batch.is_none(), "update predates all eligible input");
+        scroll.updated(&frame, &timing(25), Duration::from_millis(1));
+        assert!(scroll.batch.as_ref().is_some_and(|batch| {
+            batch.first_input.id == first.id && batch.last_input.id == first.id
+        }));
+
+        scroll.updated(&frame, &timing(40), Duration::from_millis(1));
+        let batch = scroll.batch.take().expect("paired two raster updates");
+        assert_eq!(batch.last_input.id, latest.id);
+        assert_eq!(batch.new_inputs, 2);
+        assert_eq!(batch.updates, 2);
+        assert_eq!(batch.encoded_bytes, 80);
+        assert_eq!(batch.pixels, 12);
+        assert_eq!(batch.decode_queued_for, Duration::from_millis(4));
+
+        scroll.updated(&frame, &timing(50), Duration::ZERO);
+        assert_eq!(scroll.batch.take().expect("trailing update").new_inputs, 0);
+        scroll.updated(&frame, &timing(2100), Duration::ZERO);
+        assert!(scroll.batch.is_none(), "stale scroll must not pair");
+        scroll.reset();
+        assert_eq!(scroll.record_input(true, at(2101)).id, latest.id + 1);
+    }
 
     #[test]
     fn right_click_latency_waits_for_the_popup_during_main_window_animation() {
@@ -105,13 +358,14 @@ mod tests {
         };
         let timing = || UpdateTiming {
             received: time + Duration::from_millis(20),
+            decode_queued_for: Duration::ZERO,
             decoded_in: Duration::from_millis(1),
             encoded_bytes: 32,
         };
-        latency.updated(&frame, timing());
+        latency.updated(&frame, timing(), Duration::ZERO);
         assert!(latency.response.is_none());
         frame.popup = true;
-        latency.updated(&frame, timing());
+        latency.updated(&frame, timing(), Duration::ZERO);
         assert!(latency.response.is_some_and(|value| value.popup));
     }
 }

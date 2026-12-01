@@ -1,4 +1,10 @@
-use std::{collections::BTreeMap, sync::Arc, thread};
+use std::{
+    collections::BTreeMap,
+    env,
+    sync::{Arc, OnceLock},
+    thread,
+    time::Instant,
+};
 
 use anyhow::{Context, Result};
 use tokio::sync::watch;
@@ -7,6 +13,13 @@ use crate::session::{ClipboardText, Frame, SceneFrame, Snapshot, Tile, Window, W
 
 const TILE_SIDE: usize = 128;
 const RGBA_BYTES: usize = 4;
+
+pub(super) fn trace_start() -> Option<Instant> {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    ENABLED
+        .get_or_init(|| env::var_os("SUBTRACT_LATENCY_TRACE").is_some_and(|value| value == "1"))
+        .then(Instant::now)
+}
 
 #[derive(Clone, Default)]
 pub(super) struct RawSnapshot {
@@ -82,8 +95,12 @@ fn update_snapshot(
             continue;
         }
         let old = published.frames.get(&id);
+        let started = trace_start();
         match encode_frame(&capture, old) {
             Ok(next) => {
+                if let Some(started) = started {
+                    trace_frame_encoding(&next, old.map(Arc::as_ref), started);
+                }
                 if old.is_none_or(|old| !Arc::ptr_eq(old, &next)) {
                     published.frames.insert(id, next);
                     changed = true;
@@ -100,6 +117,29 @@ fn update_snapshot(
     published.clipboard = captured.clipboard;
     published.move_window = captured.move_window;
     changed
+}
+
+fn trace_frame_encoding(frame: &Frame, old: Option<&Frame>, started: Instant) {
+    let elapsed = started.elapsed();
+    let (regions, bytes) = frame
+        .tiles
+        .iter()
+        .enumerate()
+        .filter(|(index, tile)| {
+            old.and_then(|previous| previous.tiles.get(*index))
+                .is_none_or(|previous| !Arc::ptr_eq(previous, tile))
+        })
+        .fold((0, 0), |(regions, bytes), (_, tile)| {
+            (regions + 1, bytes + tile.png.len())
+        });
+    eprintln!(
+        "wayland_encode window={} surface={} popup={} scale={} regions={regions} encoded_bytes={bytes} diff_encode_ms={:.2}",
+        frame.id,
+        frame.surface,
+        frame.popup,
+        frame.scale,
+        elapsed.as_secs_f64() * 1_000.0,
+    );
 }
 
 fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> {
