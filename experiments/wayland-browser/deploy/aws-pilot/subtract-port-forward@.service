@@ -1,0 +1,13 @@
+[Unit]
+Description=Subtract workspace forwarding for %i
+After=k3s.service
+Requires=k3s.service
+
+[Service]
+EnvironmentFile=/etc/subtract/workspaces/%i/config
+ExecStart=/usr/local/bin/k3s kubectl --namespace=subtract-%i port-forward --address=127.0.0.1 service/workspace ${WORKSPACE_PORT}:8080
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

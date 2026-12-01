@@ -1,0 +1,22 @@
+[Unit]
+Description=Subtract workspace Tailcat for %i
+After=network-online.target subtract-port-forward@%i.service
+Wants=network-online.target subtract-port-forward@%i.service
+
+[Service]
+DynamicUser=yes
+NoNewPrivileges=yes
+RuntimeDirectory=subtract-tailcat-%i
+RuntimeDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/subtract/workspaces/%i/config
+Environment=TAILCAT_ADDR_FILE=/run/subtract-tailcat-%i/address
+ExecStartPre=+/usr/local/libexec/subtract-stage-tailcat-key %i
+ExecStart=/usr/local/bin/tailcat serve --key=/run/subtract-tailcat-%i/server.private.json --allow=${CLIENT_PUBLIC_KEY} --log 8080:${WORKSPACE_PORT}
+StandardOutput=null
+StandardError=journal
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
