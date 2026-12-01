@@ -114,10 +114,10 @@ Option–Command–Q so the trace client owns the Wayland input seat.
 
 ```sh
 trace=$(mktemp "$HOME/Desktop/Subtract-scroll.XXXXXX")
-open -n --env SUBTRACT_LATENCY_TRACE=1 --stderr "$trace" \
-  'experiments/wayland-browser/native/target/Subtract Workspace.app' \
-  --args --endpoint http://127.0.0.1:19411
 printf '%s\n' "$trace"
+SUBTRACT_LATENCY_TRACE=1 \
+  'experiments/wayland-browser/native/target/Subtract Workspace.app/Contents/MacOS/subtract-workspace' \
+  --endpoint http://127.0.0.1:19411 2>>"$trace"
 ```
 
 Pause briefly, then scroll in one app for 10–15 seconds. Quit the Mac client
