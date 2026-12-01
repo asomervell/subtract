@@ -22,6 +22,8 @@ Apache-licensed.
 | font8x8 0.3.1 | MIT | [Source and license](https://docs.rs/crate/font8x8/0.3.1/source/LICENSE). The Wayland demo apps draw text with its bitmap glyphs. |
 | wgpu 30.0.2 | MIT OR Apache-2.0 | [Source and licenses](https://github.com/gfx-rs/wgpu/tree/v30.0.2). The native Mac client uses its Metal backend. |
 | winit 0.30.13 | Apache-2.0 | [Source and license](https://github.com/rust-windowing/winit/tree/v0.30.13). The native Mac client uses its AppKit window and event APIs. |
+| Wland | MPL-2.0 for `wlandr` and `wland.wasm`, MIT for the browser SDK | The optional Wland experiment uses the unmodified release built from [0023837](https://github.com/pithings/wland/tree/002383796c74597894915157484431dd4afdf1f0). The image includes its [license and notice](https://github.com/pithings/wland/blob/002383796c74597894915157484431dd4afdf1f0/LICENSE) at `/app/web/vendor/wland/LICENSE`. |
+| foot | Expat, CC-BY-SA-4.0 for the packaged icon | Native Wayland terminal installed from Debian Bookworm in the optional Wland image. See [upstream source](https://codeberg.org/dnkl/foot) and `/usr/share/doc/foot/copyright` in the image. |
 
 These entries describe the directly integrated components, not an exhaustive
 license inventory of every transitive Rust dependency or Ubuntu package.

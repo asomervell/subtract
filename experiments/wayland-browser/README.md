@@ -140,3 +140,27 @@ Run the browser editor smoke with
 `experiments/wayland-browser/tests`. It checks HiDPI output, typing, scrolling,
 reconnect, a resize that spans multiple Wayland requests, and the absence of
 pixel frames for the editor.
+
+## Run the Wland browser shell
+
+Wland presents the Editor and foot terminal as separate windows inside the
+Subtract browser shell. The app switcher raises either window. The container
+starts both Wayland processes once and retains their buffers and input state
+when the tab reloads.
+
+```sh
+docker build -f experiments/wayland-browser/wland/Dockerfile \
+  -t subtract-wland experiments/wayland-browser
+docker run --rm --init --name subtract-wland \
+  -p 127.0.0.1:8791:8080 subtract-wland
+```
+
+Open <http://127.0.0.1:8791/>, edit a line, and reload the tab. For a remote
+container, forward the loopback port over SSH or a private tunnel. The image
+runs Wland with `--profile session --xwayland off`. The Wayland protocol core
+stays in the container for reconnect, and Wland presents the window surfaces
+in the browser. A container restart ends the running apps.
+
+Run `SUBTRACT_WLAND_URL=http://127.0.0.1:8791 npm test -- wland.spec.mjs` from
+`experiments/wayland-browser/tests` to check the switcher, retained window and
+session IDs, and unsaved text after reload.
