@@ -2,6 +2,7 @@
 """Join a Linux compositor trace and its matching native scroll trace."""
 
 import argparse
+import sys
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from math import ceil
@@ -14,12 +15,19 @@ PAUSE_MS = 300
 
 def read_events(path):
     events = defaultdict(list)
+    malformed = 0
     for line in path.read_text(errors="replace").splitlines():
         parts = line.split()
         for index, event in enumerate(parts[:2]):
             if event.startswith(("wayland_trace_", "wayland_scroll_")):
-                events[event].append(dict(field.split("=", 1) for field in parts[index + 1:]))
+                fields = parts[index + 1:]
+                if fields and all("=" in field for field in fields):
+                    events[event].append(dict(field.split("=", 1) for field in fields))
+                else:
+                    malformed += 1
                 break
+    if malformed:
+        print(f"{path.name}: skipped {malformed} malformed trace record(s)", file=sys.stderr)
     return events
 
 
