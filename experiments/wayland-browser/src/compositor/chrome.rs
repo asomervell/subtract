@@ -15,16 +15,29 @@ struct Control {
 }
 
 #[derive(Default)]
-pub(super) struct Chrome(BTreeMap<String, Vec<Control>>);
+pub(super) struct Chrome {
+    controls: BTreeMap<String, Vec<Control>>,
+    integrated_headers: BTreeMap<String, bool>,
+}
 
 impl Chrome {
     pub(super) fn load() -> Result<Self> {
-        let Some(path) = env::var_os("SUBTRACT_WINDOW_CONTROLS_FILE") else {
-            return Ok(Self::default());
-        };
-        let source = fs::read(path).context("read window-controls policy")?;
-        let controls = serde_json::from_slice(&source).context("parse window-controls policy")?;
-        Ok(Self(controls))
+        let mut chrome = Self::default();
+        if let Some(path) = env::var_os("SUBTRACT_WINDOW_CONTROLS_FILE") {
+            let source = fs::read(path).context("read window-controls policy")?;
+            chrome.controls =
+                serde_json::from_slice(&source).context("parse window-controls policy")?;
+        }
+        if let Some(path) = env::var_os("SUBTRACT_INTEGRATED_HEADERS_FILE") {
+            let source = fs::read(path).context("read integrated header policy")?;
+            chrome.integrated_headers =
+                serde_json::from_slice(&source).context("parse integrated header policy")?;
+        }
+        Ok(chrome)
+    }
+
+    pub(super) fn has_integrated_header(&self, app_id: Option<&str>) -> bool {
+        app_id.and_then(|id| self.integrated_headers.get(id)) == Some(&true)
     }
 
     pub(super) fn regions(
@@ -33,7 +46,7 @@ impl Chrome {
         size: Size<i32, Logical>,
     ) -> impl Iterator<Item = Rectangle<i32, Logical>> {
         app_id
-            .and_then(|id| self.0.get(id))
+            .and_then(|id| self.controls.get(id))
             .into_iter()
             .flatten()
             .filter_map(move |control| control.rectangle(size))
@@ -82,7 +95,10 @@ mod tests {
         let policy: BTreeMap<String, Vec<Control>> =
             serde_json::from_str(r#"{"app":[{"right":0,"top":0,"width":1,"height":1}]}"#)
                 .expect("read test controls");
-        let policy = Chrome(policy);
+        let policy = Chrome {
+            controls: policy,
+            ..Chrome::default()
+        };
         let size = Size::from((3, 2));
         assert_eq!(policy.regions(Some("elsewhere"), size).count(), 0);
         assert_eq!(policy.regions(Some("app"), Size::from((1, 1))).count(), 0);
@@ -96,5 +112,16 @@ mod tests {
         assert_eq!(&pixels[8..12], &[15, 30, 45, 128]);
         assert_eq!(&pixels[..8], &original[..8]);
         assert_eq!(&pixels[12..], &original[12..]);
+    }
+
+    #[test]
+    fn only_configured_apps_offer_an_integrated_header() {
+        let policy = Chrome {
+            integrated_headers: BTreeMap::from([("known".into(), true)]),
+            ..Chrome::default()
+        };
+        assert!(policy.has_integrated_header(Some("known")));
+        assert!(!policy.has_integrated_header(Some("unknown")));
+        assert!(!policy.has_integrated_header(None));
     }
 }

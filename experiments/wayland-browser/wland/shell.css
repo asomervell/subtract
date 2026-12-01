@@ -82,6 +82,10 @@ body {
   box-shadow: 0 0 0 1px var(--shade), 0 12px 36px var(--shade);
 }
 
+#desktop .wland-window[data-integrated-header]:not([data-wland-fullscreen]) {
+  border-radius: 12px;
+}
+
 .application-control-cover {
   position: absolute;
   pointer-events: auto;
@@ -110,6 +114,25 @@ body {
 .window-caption:active { cursor: grabbing; }
 :root[data-layout="tiled"] .window-caption,
 [data-window-zoomed] .window-caption { cursor: default; }
+[data-integrated-header] {
+  --integrated-header-height: 40px;
+}
+
+[data-integrated-header][data-window-app-id="grok-bot"] {
+  --integrated-header-height: 52px;
+}
+
+[data-integrated-header] .window-caption {
+  inset: 0 auto auto 0;
+  display: flex;
+  block-size: var(--integrated-header-height);
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+[data-integrated-header] .window-caption::after { display: none; }
+[data-integrated-header] .window-controls { pointer-events: auto; }
 [data-wland-fullscreen] .window-caption { display: none; }
 [data-window-zoomed] .window-caption { border-radius: 0; }
 

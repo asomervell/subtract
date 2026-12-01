@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: MPL-2.0
+# Base source: pop-os/libcosmic be7937d5c2495d002311709d0e68c3f8f845265a
+--- a/src/widget/header_bar.rs
++++ b/src/widget/header_bar.rs
+@@ -7,7 +7,15 @@
+ use derive_setters::Setters;
+ use iced_core::widget::tree;
+ use iced_core::{Length, Size, Vector, Widget, layout, text};
+-use std::borrow::Cow;
++use std::{borrow::Cow, sync::LazyLock};
++
++static HOST_CONTROL_INSET: LazyLock<u16> = LazyLock::new(|| {
++    std::env::var("SUBTRACT_HEADER_INSET")
++        .ok()
++        .and_then(|value| value.parse().ok())
++        .filter(|width| (1..=120).contains(width))
++        .unwrap_or(0)
++});
+
+ #[must_use]
+ pub fn header_bar<'a, Message>() -> HeaderBar<'a, Message> {
+@@ -374,10 +382,13 @@
+         let center = std::mem::take(&mut self.center);
+         let mut end = std::mem::take(&mut self.end);
+
+-        // Also packs the window controls at the very end.
+-        end.push(self.window_controls(space_xxs));
+-
+-        let padding = if is_ssd {
++        let host_control_inset = *HOST_CONTROL_INSET;
++        let window_controls = self.window_controls(space_xxs);
++        if host_control_inset == 0 {
++            end.push(window_controls);
++        }
++
++        let mut padding = if is_ssd {
+             [2, 8, 2, 8]
+         } else {
+             match (
+@@ -390,6 +401,10 @@
+                 (_, false) => [7, 7, 8, 7],
+             }
+         };
++
++        // Reserve space in the actual toolkit layout while keeping the starting
++        // widgets and their menu anchors in this same header bar.
++        padding[3] += host_control_inset;
+
+         let start = widget::row::with_children(start)
+             .spacing(space_xxxs)

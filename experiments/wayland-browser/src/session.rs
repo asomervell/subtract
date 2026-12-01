@@ -12,6 +12,7 @@ pub(crate) struct Window {
     pub width: i32,
     pub height: i32,
     pub client_decorated: bool,
+    pub integrated_header: bool,
     pub resizable: bool,
 }
 

@@ -1,3 +1,18 @@
+export async function loadIntegratedHeaders() {
+  try {
+    const response = await fetch('/workspace-assets/integrated-headers.json', {
+      signal: AbortSignal.timeout(1500),
+    });
+    if (response.ok) {
+      const apps = Object.entries(await response.json());
+      return new Set(apps.filter(([, enabled]) => enabled === true).map(([id]) => id));
+    }
+  } catch {
+    // A legacy image can use ordinary shell captions without a policy asset.
+  }
+  return new Set();
+}
+
 const actions = [
   ['close', 'Close', (window) => window.close()],
   ['minimize', 'Minimize', (window) => window.minimize()],
@@ -70,8 +85,11 @@ export function createWindowChrome(element, desktop, getEntry, moveWindow, canMo
     if (entry) entry.setMaximized(!entry.maximized);
   });
 
-  return (window, label) => {
-    title.textContent = label;
+  return (window, label, integrated) => {
+    title.textContent = integrated ? '' : label;
+    title.hidden = integrated;
+    element.toggleAttribute('data-integrated-header', integrated);
+    element.dataset.windowAppId = window.appId;
     element.toggleAttribute('data-window-focused', window.focused);
     element.toggleAttribute('data-window-zoomed', window.maximized);
     const zoomLabel = window.maximized ? 'Restore size' : 'Zoom';

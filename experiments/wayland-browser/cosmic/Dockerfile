@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 FROM wland AS browser
 FROM smithay AS native-bridge
+FROM rust:1.98-slim-bookworm AS toolkit-rust
 
 FROM python:3.13-slim-bookworm AS theme
 WORKDIR /src
@@ -66,6 +67,7 @@ COPY experiments/wayland-browser/cosmic/cosmic-portals.conf /etc/xdg/xdg-desktop
 COPY experiments/wayland-browser/cosmic/com.subtractos.OhMyPi.desktop /usr/share/applications/
 # The app bundle above pins the Grok build whose non-client controls were measured.
 COPY experiments/wayland-browser/cosmic/window-controls.json /app/web/workspace-assets/window-controls.json
+COPY experiments/wayland-browser/cosmic/integrated-headers.json /app/web/workspace-assets/integrated-headers.json
 COPY --chmod=755 experiments/wayland-browser/cosmic/session.sh /usr/local/bin/subtract-cosmic-session
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-components.sh /usr/local/bin/subtract-cosmic-components
 COPY --chmod=755 experiments/wayland-browser/cosmic/health.sh /usr/local/bin/subtract-cosmic-health
@@ -78,6 +80,24 @@ EXPOSE 8080
 HEALTHCHECK CMD ["/usr/local/bin/subtract-cosmic-health"]
 ENTRYPOINT ["/usr/local/bin/subtract-cosmic-session"]
 
+FROM base AS workspace-toolkit
+USER root
+ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup
+ENV PATH=/usr/local/cargo/bin:$PATH
+COPY --from=toolkit-rust /usr/local/cargo/bin /usr/local/cargo/bin
+COPY --from=toolkit-rust /usr/local/rustup /usr/local/rustup
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/system76.sources \
+    && apt-get update -qq \
+    && apt-get install -y --no-install-recommends \
+        build-essential dpkg-dev just libclang-dev libglib2.0-dev libxkbcommon-dev \
+        patch pkg-config python3 \
+    && rustc --version
+COPY experiments/wayland-browser/cosmic/toolkit/header-inset.patch /usr/local/share/subtract/header-inset.patch
+COPY --chmod=755 experiments/wayland-browser/cosmic/toolkit/build-apps.sh /usr/local/bin/subtract-build-cosmic-apps
+RUN --mount=type=cache,target=/var/cache/subtract-toolkit,sharing=locked \
+    /usr/local/bin/subtract-build-cosmic-apps \
+        "cosmic-term=$COSMIC_TERM_VERSION" "cosmic-edit=$COSMIC_EDIT_VERSION" "cosmic-files=$COSMIC_FILES_VERSION"
+
 FROM base AS native
 USER root
 RUN apt-get update -qq \
@@ -85,6 +105,7 @@ RUN apt-get update -qq \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=native-bridge /usr/local/bin/wayland-browser /usr/local/bin/
 COPY --from=native-bridge /app/web /app/web
+COPY --from=workspace-toolkit /out/ /usr/bin/
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-smithay-apps.sh /usr/local/bin/subtract-cosmic-from-smithay
 ENV SUBTRACT_COSMIC_MODE=native \
     WAYLAND_BROWSER_LISTEN=0.0.0.0:8080 \
@@ -92,11 +113,14 @@ ENV SUBTRACT_COSMIC_MODE=native \
     WAYLAND_BROWSER_DEMO=/usr/local/bin/subtract-cosmic-from-smithay
 USER 10001:10001
 
-FROM base AS apps
+FROM base AS wland-runtime
 COPY --from=browser /usr/local/bin/wlandr /usr/local/bin/
 COPY --from=browser /app/web /app/web
 
-FROM apps AS desktop
+FROM wland-runtime AS apps
+COPY --from=workspace-toolkit /out/ /usr/bin/
+
+FROM wland-runtime AS desktop
 USER root
 ARG COSMIC_SESSION_VERSION=1.12.0~1795553902~26.04~3eaaa04
 ARG COSMIC_COMP_VERSION=0.1~1795208846~26.04~0681eaf

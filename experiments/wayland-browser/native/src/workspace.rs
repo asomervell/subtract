@@ -19,10 +19,7 @@ use winit::{
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
 #[cfg(target_os = "macos")]
-use winit::{
-    platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS},
-    window::Theme,
-};
+use winit::{platform::macos::ActiveEventLoopExtMacOS, window::Theme};
 
 use crate::{
     clipboard::Clipboard,
@@ -37,7 +34,7 @@ use crate::{
 
 #[cfg(target_os = "macos")]
 use crate::{
-    dock::{Dock, DockWindow, WindowMenuEntry},
+    dock::{Dock, DockWindow, WindowChrome, WindowMenuEntry},
     protocol::ColorScheme,
 };
 
@@ -65,6 +62,8 @@ pub(crate) struct Workspace {
 struct AppWindow {
     #[cfg(target_os = "macos")]
     menu_entry: WindowMenuEntry,
+    #[cfg(target_os = "macos")]
+    chrome: WindowChrome,
     window: Arc<Window>,
     surface: WindowSurface,
     input: WindowInput,
@@ -155,7 +154,7 @@ impl Workspace {
             }
             Update::MoveWindow { id } if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&id)
-                    && window.client_decorated
+                    && window.handles_client_drag()
                 {
                     window.input.begin_window_drag(&window.window);
                 }
@@ -477,6 +476,13 @@ impl ScenePresentation {
 }
 
 impl AppWindow {
+    fn handles_client_drag(&self) -> bool {
+        let client_drag = self.client_decorated;
+        #[cfg(target_os = "macos")]
+        let client_drag = client_drag || self.chrome.integrated();
+        client_drag
+    }
+
     fn new(
         event_loop: &ActiveEventLoop,
         renderer: &Renderer,
@@ -490,11 +496,10 @@ impl AppWindow {
             .with_resizable(snapshot.resizable)
             .with_visible(false);
         #[cfg(target_os = "macos")]
+        let chrome = WindowChrome::from(&snapshot);
+        #[cfg(target_os = "macos")]
         {
-            // Preserve the application's own toolbar and its input area below AppKit's controls.
-            attributes = attributes
-                .with_accepts_first_mouse(true)
-                .with_title_hidden(snapshot.client_decorated);
+            attributes = chrome.apply(attributes);
         }
         #[cfg(target_os = "linux")]
         {
@@ -524,10 +529,12 @@ impl AppWindow {
         }
         let surface = renderer.window(Arc::clone(&window))?;
         #[cfg(target_os = "macos")]
-        let menu_entry = WindowMenuEntry::new(&window)?;
+        let menu_entry = WindowMenuEntry::new(&window, chrome)?;
         Ok(Self {
             #[cfg(target_os = "macos")]
             menu_entry,
+            #[cfg(target_os = "macos")]
+            chrome,
             window,
             surface,
             input: WindowInput::default(),
@@ -560,12 +567,10 @@ impl AppWindow {
         let decorations_changed = self.client_decorated != snapshot.client_decorated;
         self.client_decorated = snapshot.client_decorated;
         #[cfg(target_os = "macos")]
-        {
+        let chrome_changed = {
             self.app_id.clone_from(&snapshot.app_id);
-            if decorations_changed {
-                self.menu_entry.show_title(!self.client_decorated);
-            }
-        }
+            self.update_chrome(WindowChrome::from(snapshot))
+        };
         #[cfg(target_os = "linux")]
         if decorations_changed {
             self.window.set_decorations(!self.client_decorated);
@@ -578,9 +583,28 @@ impl AppWindow {
                 .request_inner_size(LogicalSize::new(size.0, size.1));
         }
         #[cfg(target_os = "macos")]
-        if self.revealed && (title_changed || decorations_changed) {
+        if self.revealed && (title_changed || chrome_changed) {
             self.menu_entry.sync();
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn update_chrome(&mut self, chrome: WindowChrome) -> bool {
+        if self.chrome == chrome {
+            return false;
+        }
+        let preserve_geometry = self.chrome.integrated() != chrome.integrated();
+        let current =
+            preserve_geometry.then(|| (self.window.inner_size(), self.window.outer_position()));
+        self.chrome = chrome;
+        self.menu_entry.set_chrome(chrome);
+        if let Some((size, position)) = current {
+            let _ = self.window.request_inner_size(size);
+            if let Ok(position) = position {
+                self.window.set_outer_position(position);
+            }
+        }
+        true
     }
 
     fn forward_resize(&mut self, id: u32, connection: &Connection, size: PhysicalSize<u32>) {

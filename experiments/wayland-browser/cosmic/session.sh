@@ -41,6 +41,10 @@ if command -v gsettings >/dev/null; then
     export SUBTRACT_SYNC_GTK_SCHEME=1
 fi
 
+if [[ "$SUBTRACT_COSMIC_MODE" != desktop ]]; then
+    export SUBTRACT_HEADER_INSET=80
+fi
+
 relay=
 components=
 appearance=
@@ -60,6 +64,9 @@ trap 'exit 0' INT TERM
 
 if [[ "$SUBTRACT_COSMIC_MODE" == native ]]; then
     export SUBTRACT_WINDOW_CONTROLS_FILE=/app/web/workspace-assets/window-controls.json
+    if [[ -r /app/web/workspace-assets/integrated-headers.json ]]; then
+        export SUBTRACT_INTEGRATED_HEADERS_FILE=/app/web/workspace-assets/integrated-headers.json
+    fi
     /usr/local/bin/wayland-browser &
     relay=$!
     wait "$relay"

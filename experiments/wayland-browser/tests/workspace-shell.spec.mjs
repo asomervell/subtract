@@ -218,7 +218,7 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
   expect(errors).toEqual([]);
 });
 
-test('COSMIC apps have one set of window controls and keep their content interactive', async ({ page }) => {
+test('integrated app headers have one set of controls and keep their menus interactive', async ({ page }) => {
   const cosmicOrigin = process.env.SUBTRACT_COSMIC_CONTROLS_URL;
   test.skip(!cosmicOrigin, 'Set SUBTRACT_COSMIC_CONTROLS_URL to a disposable COSMIC apps container.');
   await page.setViewportSize({ width: 1680, height: 1160 });
@@ -231,9 +231,25 @@ test('COSMIC apps have one set of window controls and keep their content interac
   const grokIcon = dock.getByRole('button', { name: 'Grok Bot', exact: true });
   await grokIcon.click();
   const controls = grok.getByRole('group', { name: 'Window controls' });
-  await expect(controls.getByRole('button')).toHaveCount(3);
+  const assertIntegratedHeader = async (app, height) => {
+    await expect(app).toHaveAttribute('data-integrated-header', '');
+    await expect(app.locator('.window-caption-title')).toBeHidden();
+    const group = app.getByRole('group', { name: 'Window controls' });
+    await expect(group.getByRole('button')).toHaveCount(3);
+    const [frame, caption] = await Promise.all([app.boundingBox(), group.boundingBox()]);
+    expect(frame).not.toBeNull();
+    expect(caption).not.toBeNull();
+    expect(caption.x - frame.x).toBe(8);
+    expect(caption.y + caption.height / 2 - frame.y).toBe(height / 2);
+    return frame;
+  };
+  const initial = await assertIntegratedHeader(grok, 52);
+  await page.mouse.move(initial.x + 196, initial.y + 26);
+  await page.mouse.down();
+  await page.mouse.move(initial.x + 240, initial.y + 48, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await grok.boundingBox()).x).toBeGreaterThan(initial.x + 5);
   const box = await grok.boundingBox();
-  expect(box).not.toBeNull();
   const close = controls.getByRole('button', { name: 'Close', exact: true });
   const headerPixels = async () => {
     // Grok Bot's signed-out page has a blank canvas here when Electron's
@@ -272,7 +288,7 @@ test('COSMIC apps have one set of window controls and keep their content interac
   }).toBe(true);
   const closeBox = await close.boundingBox();
   expect(closeBox.x - box.x).toBeLessThan(32);
-  expect(closeBox.y).toBeLessThan(box.y);
+  expect(closeBox.y).toBeGreaterThanOrEqual(box.y);
 
   // The same spot must no longer send a hidden Electron close request.
   await page.mouse.click(box.x + box.width - 28, box.y + 26);
@@ -284,14 +300,28 @@ test('COSMIC apps have one set of window controls and keep their content interac
   await page.keyboard.press('Escape');
   await expect(grok.locator('canvas')).toHaveCount(1);
 
-  const editor = page.getByRole('group', { name: /COSMIC Text Editor/ });
-  await dock.getByRole('button', { name: /COSMIC Text Editor/ }).click();
-  const editorBox = await editor.boundingBox();
-  expect(editorBox).not.toBeNull();
-  await page.mouse.click(editorBox.x + 82, editorBox.y + 20);
-  await expect.poll(() => editor.locator('canvas').count()).toBeGreaterThan(1);
-  await page.keyboard.press('Escape');
-  await expect(editor.locator('canvas')).toHaveCount(1);
+  const response = await page.request.get(new URL('/workspace-assets/integrated-headers.json', cosmicOrigin).href);
+  expect(response.ok()).toBe(true);
+  const headers = await response.json();
+  for (const [appId, name, fileMenu] of [
+    ['com.system76.CosmicEdit', /COSMIC Text Editor/, 82],
+    ['com.system76.CosmicFiles', /COSMIC Files/, 82],
+    ['com.system76.CosmicTerm', /COSMIC Terminal/, 30],
+  ]) {
+    const app = page.getByRole('group', { name });
+    await dock.getByRole('button', { name }).click();
+    expect(headers[appId]).toBe(true);
+    const frame = await assertIntegratedHeader(app, 40);
+    const canvases = app.locator('canvas');
+    const count = await canvases.count();
+    await page.mouse.click(frame.x + fileMenu + 80, frame.y + 20);
+    await expect.poll(() => canvases.count()).toBeGreaterThan(count);
+    await page.keyboard.press('Escape');
+    await expect(canvases).toHaveCount(count);
+  }
+  const piTitle = page.getByRole('group', { name: 'Oh My Pi', exact: true }).locator('.window-caption-title');
+  await expect(piTitle).toBeVisible();
+  await expect(piTitle).toHaveText('Oh My Pi');
 
   await grokIcon.click();
   await controls.getByRole('button', { name: 'Minimize', exact: true }).click();
@@ -306,5 +336,5 @@ test('COSMIC apps have one set of window controls and keep their content interac
   await close.click();
   await expect(grok).toHaveCount(0);
   await expect(grokIcon).toHaveCount(0);
-  await expect(editor).toBeVisible();
+  await expect(page.getByRole('group', { name: /COSMIC Text Editor/ })).toBeVisible();
 });

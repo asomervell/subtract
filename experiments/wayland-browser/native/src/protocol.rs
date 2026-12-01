@@ -46,6 +46,9 @@ pub(crate) struct Window {
     pub(crate) height: u32,
     #[serde(default)]
     pub(crate) client_decorated: bool,
+    #[cfg(any(target_os = "macos", test))]
+    #[serde(default)]
+    pub(crate) integrated_header: bool,
     #[serde(default)]
     pub(crate) resizable: bool,
 }
@@ -524,15 +527,16 @@ mod tests {
             panic!("expected a window snapshot, got {update:?}");
         };
         assert!(!windows[0].client_decorated);
+        assert!(!windows[0].integrated_header);
         assert!(!windows[0].resizable);
         assert_eq!(windows[0].app_id, None);
         assert!(!native_close);
     }
 
     #[test]
-    fn decodes_native_close_capability_and_app_identity() {
+    fn decodes_native_close_and_prepared_window_header() {
         let update = decode_update(
-            r#"{"type":"state","native_close":true,"windows":[{"id":3,"title":"New terminal","app_id":"com.system76.CosmicTerm","width":760,"height":492}]}"#,
+            r#"{"type":"state","native_close":true,"windows":[{"id":3,"title":"New terminal","app_id":"com.system76.CosmicTerm","width":760,"height":492,"integrated_header":true}]}"#,
         ).expect("accept window identity from a current server");
         let Update::State {
             windows,
@@ -545,6 +549,7 @@ mod tests {
             windows[0].app_id.as_deref(),
             Some("com.system76.CosmicTerm")
         );
+        assert!(windows[0].integrated_header);
         assert!(native_close);
     }
 

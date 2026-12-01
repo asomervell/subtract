@@ -61,6 +61,7 @@ pub(super) fn refresh(
         };
         if !layer.popup {
             let (title, app_id) = window_identity(&layer.surface);
+            let integrated_header = desktop.chrome.has_integrated_header(app_id.as_deref());
             windows.push(Window {
                 id: layer.window,
                 title,
@@ -68,6 +69,7 @@ pub(super) fn refresh(
                 width: bounds.size.w,
                 height: bounds.size.h,
                 client_decorated: layer.client_decorated,
+                integrated_header,
                 resizable: super::resize_limits(&layer.surface).is_some(),
             });
         }

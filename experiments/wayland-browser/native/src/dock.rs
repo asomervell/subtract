@@ -2,19 +2,24 @@
 
 mod panel;
 
+use std::env;
+
 pub(crate) use panel::{Dock, DockWindow};
 
 use anyhow::{Context, Result, bail, ensure};
 use objc2::{rc::Retained, sel};
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSView, NSWindow,
-    NSWindowTitleVisibility,
+    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSTitlebarSeparatorStyle, NSView,
+    NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{MainThreadMarker, ns_string};
 use winit::{
+    platform::macos::WindowAttributesExtMacOS,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
-    window::Window,
+    window::{Window, WindowAttributes},
 };
+
+use crate::protocol::Window as RemoteWindow;
 
 fn install(target: &panel::DockTarget) -> Result<()> {
     let main = MainThreadMarker::new().context("install the Window menu on the AppKit thread")?;
@@ -99,8 +104,47 @@ pub(crate) struct WindowMenuEntry {
     window: Retained<NSWindow>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowChrome {
+    Titled,
+    Untitled,
+    Integrated,
+}
+
+impl From<&RemoteWindow> for WindowChrome {
+    fn from(window: &RemoteWindow) -> Self {
+        let legacy_grok =
+            env::var_os("SUBTRACT_LEGACY_GROK_HEADER").is_some_and(|value| value == "1");
+        Self::select(window, legacy_grok)
+    }
+}
+
+impl WindowChrome {
+    fn select(window: &RemoteWindow, legacy_grok: bool) -> Self {
+        if window.integrated_header || (legacy_grok && window.app_id.as_deref() == Some("grok-bot"))
+        {
+            Self::Integrated
+        } else if window.client_decorated {
+            Self::Untitled
+        } else {
+            Self::Titled
+        }
+    }
+    pub(crate) fn apply(self, attributes: WindowAttributes) -> WindowAttributes {
+        attributes
+            .with_accepts_first_mouse(true)
+            .with_title_hidden(self != Self::Titled)
+            .with_titlebar_transparent(self.integrated())
+            .with_fullsize_content_view(self.integrated())
+    }
+
+    pub(crate) fn integrated(self) -> bool {
+        self == Self::Integrated
+    }
+}
+
 impl WindowMenuEntry {
-    pub(crate) fn new(window: &Window) -> Result<Self> {
+    pub(crate) fn new(window: &Window, chrome: WindowChrome) -> Result<Self> {
         MainThreadMarker::new().context("register a window on the AppKit thread")?;
         let handle = window
             .window_handle()
@@ -111,7 +155,9 @@ impl WindowMenuEntry {
         // SAFETY: Winit's borrowed AppKit handle contains a live NSView on this main thread.
         let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
         let window = view.window().context("find the AppKit view's window")?;
-        Ok(Self { window })
+        let entry = Self { window };
+        entry.set_chrome(chrome);
+        Ok(entry)
     }
 
     pub(crate) fn sync(&self) {
@@ -124,12 +170,30 @@ impl WindowMenuEntry {
         }
     }
 
-    pub(crate) fn show_title(&self, show: bool) {
-        self.window.setTitleVisibility(if show {
-            NSWindowTitleVisibility::NSWindowTitleVisible
-        } else {
-            NSWindowTitleVisibility::NSWindowTitleHidden
-        });
+    pub(crate) fn set_chrome(&self, chrome: WindowChrome) {
+        let current = self.window.styleMask();
+        let mut style = current;
+        style.set(NSWindowStyleMask::FullSizeContentView, chrome.integrated());
+        if style != current {
+            self.window.setStyleMask(style);
+        }
+        self.window
+            .setTitleVisibility(if chrome == WindowChrome::Titled {
+                NSWindowTitleVisibility::NSWindowTitleVisible
+            } else {
+                NSWindowTitleVisibility::NSWindowTitleHidden
+            });
+        self.window
+            .setTitlebarAppearsTransparent(chrome.integrated());
+        // SAFETY: The window is on AppKit’s main thread. The client targets macOS 11 or newer.
+        unsafe {
+            self.window
+                .setTitlebarSeparatorStyle(if chrome.integrated() {
+                    NSTitlebarSeparatorStyle::None
+                } else {
+                    NSTitlebarSeparatorStyle::Automatic
+                });
+        }
     }
 
     pub(crate) fn activate(&self) {
@@ -148,5 +212,26 @@ impl Drop for WindowMenuEntry {
         let application = NSApplication::sharedApplication(MainThreadMarker::from(&*self.window));
         // SAFETY: The retained NSWindow is still valid on the AppKit thread during teardown.
         unsafe { application.removeWindowsItem(&self.window) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RemoteWindow, WindowChrome};
+
+    #[test]
+    fn only_the_exact_legacy_grok_app_uses_the_explicit_override() {
+        for (app_id, expected) in [
+            ("grok-bot", WindowChrome::Integrated),
+            ("Grok Bot", WindowChrome::Titled),
+            ("com.system76.CosmicTerm", WindowChrome::Titled),
+        ] {
+            let window: RemoteWindow = serde_json::from_value(serde_json::json!({
+                "id": 1, "title": "Test", "width": 640, "height": 420, "app_id": app_id
+            }))
+            .expect("decode a legacy window without header metadata");
+            assert_eq!(WindowChrome::select(&window, false), WindowChrome::Titled);
+            assert_eq!(WindowChrome::select(&window, true), expected);
+        }
     }
 }

@@ -219,6 +219,15 @@ apply that setting to their content, and the Linux Settings portal supplies it
 to Electron apps such as Grok Bot. Each client draws its own frosted dock with
 app icons and provides left-side window controls.
 
+For integrated headers, the compositor tells the client when an app has
+left room for the traffic lights. The Mac client extends each eligible
+window's content under a transparent AppKit titlebar. Wland places its
+buttons in the same part of the app header. Editor, Files, and Terminal use
+their exact System76 source releases rebuilt with an opt-in libcosmic header
+inset. Their menu widgets and popup anchors lay out beside the controls.
+Grok Bot uses the space already built into its header. Full-bleed apps such
+as foot get a conventional titlebar.
+
 In the native Mac client, Command–Q requests that the active remote window
 close, with any save confirmation handled by the Linux app. Option–Command–Q
 quits the Mac client and leaves the Linux session running. Use the red button

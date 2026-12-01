@@ -3,7 +3,7 @@ import { loadApplicationControls } from '/application-controls.js';
 import { createWorkspaceLayout } from '/workspace-layout.js';
 import { bindAppearance } from '/workspace-appearance.js';
 import { setDockIcon } from '/workspace-icons.js';
-import { createWindowChrome } from '/window-chrome.js';
+import { createWindowChrome, loadIntegratedHeaders } from '/window-chrome.js';
 
 const desktop = document.getElementById('desktop');
 const switcher = document.getElementById('window-switcher');
@@ -20,6 +20,7 @@ const cards = new Map();
 const captions = new WeakMap();
 let desktopSession;
 let applicationControls;
+let integratedHeaders;
 let layoutController;
 let synced = false;
 let lastDesktopFocus;
@@ -220,7 +221,7 @@ function updateWindowChrome(window, { conn, element, surface }, title) {
     element.setAttribute('role', 'group');
   }
   element.setAttribute('aria-label', title);
-  update(window, title);
+  update(window, title, integratedHeaders.has(window.appId));
 }
 
 function toggleOverview() {
@@ -262,7 +263,10 @@ function onSessionEvent(event) {
 }
 
 try {
-  applicationControls = await loadApplicationControls();
+  [applicationControls, integratedHeaders] = await Promise.all([
+    loadApplicationControls(),
+    loadIntegratedHeaders(),
+  ]);
   desktopSession = await createWland({
     container: desktop,
     onWindowsChange: updateSwitcher,
