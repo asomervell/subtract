@@ -1,5 +1,8 @@
 # Subtract
 
+Research branch: start with [the remote rendering handoff](REMOTE_RENDERING_HANDOFF.md)
+for the architecture discussion, test evidence, and build plan for another Mac.
+
 **A beautiful, clean palette for your desktop. Built for software producers.**
 
 Soft paper whites, deep stone grays, and clear typography across your windows, panels, and dock.

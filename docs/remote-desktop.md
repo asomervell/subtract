@@ -1,5 +1,10 @@
 # Remote desktop installation and acceptance checks
 
+For the later GPU/video results and proposed split between remote execution and
+Mac rendering, read the [remote rendering handoff](../REMOTE_RENDERING_HANDOFF.md).
+The GPU experiment section below describes the Linux profile and its remaining
+acceptance work; it is not a record of a Mac-GPU implementation.
+
 On a dedicated Ubuntu/COSMIC desktop user with sudo access:
 
 ```sh

@@ -1,5 +1,9 @@
 # Subtract — Project State & Session Handoff
 
+Historical snapshot from the initial desktop setup. For the November 2026 remote
+rendering work, read [REMOTE_RENDERING_HANDOFF.md](REMOTE_RENDERING_HANDOFF.md).
+The versions, installed-system state, and next steps below predate that work.
+
 - **Working Name / Package:** `subtract` (`v0.1.0`)
 - **Repository:** `/home/andrew/subtract` (Git-tracked)
 - **Conversation ID (Antigravity CLI):** `e5e96b62-7f9e-419d-a90c-e462008749aa`

@@ -1,5 +1,10 @@
 # COSMIC GPU sandbox experiment
 
+For the broader local-GPU proposal, read the [remote rendering handoff](../../REMOTE_RENDERING_HANDOFF.md).
+One full GPU **host** desktop was subsequently tested with Sunshine/Moonlight;
+see [the evidence](../../docs/remote-rendering/evidence.md). That does not validate
+GPU desktop density or add Sunshine to the container implementation below.
+
 This is a native Wayland/COSMIC container prototype, with a private home, D-Bus,
 Wayland sockets, process namespace and generated VNC password per container.
 Containers share the host kernel and GPU driver; they are not hardware-isolated
