@@ -285,7 +285,7 @@ async fn exchange(
     // A blocked decoder or window upload must leave the socket sink available for input.
     tokio::select! {
         result = receive_messages(stream, pending, trace_latency) => result,
-        result = decode_messages(messages, gate, generation, deliver) => result,
+        result = decode_messages(messages, gate, generation, deliver, decode) => result,
         result = send_inputs(sink, input, gate, generation) => result,
     }
 }
@@ -320,12 +320,12 @@ async fn decode_messages(
     gate: &InputGate,
     generation: u64,
     mut deliver: impl FnMut(Event) -> bool,
+    decode: impl FnOnce(Incoming) -> Result<(Update, Option<UpdateTiming>)> + Clone + Send + 'static,
 ) -> Result<()> {
     let mut ready = false;
-    while let Some(incoming) = messages.recv().await {
-        let (update, timing) = tokio::task::spawn_blocking(move || decode(incoming))
-            .await
-            .context("join the surface decoder")??;
+    let mut next = decode_next(&mut messages, decode.clone()).await;
+    while let Some(decoded) = next {
+        let (update, timing) = decoded?;
         if !ready {
             ensure!(
                 matches!(update, Update::State { .. }),
@@ -334,18 +334,38 @@ async fn decode_messages(
             gate.generation.store(generation, Ordering::Release);
             ready = true;
         }
-        // Keep at most one decoded update queued for AppKit and preserve surface update order.
         let (applied, application) = oneshot::channel();
         if !deliver(Event::Update {
             update,
             timing,
             applied,
-        }) || application.await.is_err()
-        {
+        }) {
             return Ok(());
         }
+        // Decode one update while AppKit applies this one. Dispatch remains ordered and
+        // the previous acknowledgement provides backpressure even if decoding is fast.
+        let Ok((decoded, ())) = tokio::try_join!(
+            async { Ok(decode_next(&mut messages, decode.clone()).await) },
+            application,
+        ) else {
+            return Ok(());
+        };
+        next = decoded;
     }
     Err(anyhow!("Smithay session closed"))
+}
+
+async fn decode_next(
+    messages: &mut mpsc::Receiver<Incoming>,
+    decode: impl FnOnce(Incoming) -> Result<(Update, Option<UpdateTiming>)> + Send + 'static,
+) -> Option<Result<(Update, Option<UpdateTiming>)>> {
+    let incoming = messages.recv().await?;
+    Some(
+        tokio::task::spawn_blocking(move || decode(incoming))
+            .await
+            .context("join the surface decoder")
+            .and_then(|decoded| decoded),
+    )
 }
 
 fn decode(incoming: Incoming) -> Result<(Update, Option<UpdateTiming>)> {
@@ -447,6 +467,80 @@ mod tests {
                 "{address}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn decodes_one_update_ahead_without_delivering_out_of_order() {
+        let (input, messages) = mpsc::channel(3);
+        for json in [
+            r#"{"type":"state","windows":[]}"#,
+            r#"{"type":"move_window","id":1}"#,
+            r#"{"type":"move_window","id":2}"#,
+        ] {
+            input
+                .try_send(Incoming {
+                    message: Message::text(json),
+                    received: None,
+                })
+                .expect("queue frame for decoding");
+        }
+        drop(input);
+
+        let gate = InputGate::default();
+        let (output, mut updates) = mpsc::unbounded_channel();
+        let (decoded, mut prefetch) = mpsc::unbounded_channel();
+        let worker = decode_messages(
+            messages,
+            &gate,
+            1,
+            |event| output.send(event).is_ok(),
+            move |incoming| {
+                let result = decode(incoming)?;
+                if let Update::MoveWindow { id } = &result.0 {
+                    decoded.send(*id).expect("signal a decoded update");
+                }
+                Ok(result)
+            },
+        );
+        let application = async {
+            let Some(Event::Update {
+                update: Update::State { .. },
+                mut applied,
+                ..
+            }) = updates.recv().await
+            else {
+                panic!("initial state must arrive first");
+            };
+            for expected in [1, 2] {
+                assert_eq!(prefetch.recv().await, Some(expected));
+                assert!(
+                    updates.try_recv().is_err(),
+                    "delivery must await prior application"
+                );
+                assert!(
+                    prefetch.try_recv().is_err(),
+                    "decode must stay one update ahead"
+                );
+                applied.send(()).expect("apply previous update");
+                let Some(Event::Update {
+                    update: Update::MoveWindow { id },
+                    applied: next,
+                    ..
+                }) = updates.recv().await
+                else {
+                    panic!("prefetched window update must arrive");
+                };
+                assert_eq!(id, expected);
+                applied = next;
+            }
+            applied.send(()).expect("apply last update");
+        };
+        let (worker, ()) = timeout(Duration::from_secs(2), async {
+            tokio::join!(worker, application)
+        })
+        .await
+        .expect("decoder progresses before the AppKit acknowledgement");
+        assert!(worker.is_err(), "session ends after input closes");
     }
 
     #[tokio::test]

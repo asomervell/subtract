@@ -3,12 +3,12 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            Bind, Color32F, ExportMem, Frame as RenderFrame, Offscreen, Renderer,
+            Bind, Color32F, Frame as RenderFrame, Offscreen, Renderer,
             element::{
                 Kind,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
@@ -17,7 +17,10 @@ use smithay::{
             utils::draw_render_elements,
         },
     },
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    reexports::{
+        pixman::Image,
+        wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    },
     utils::{Logical, Rectangle, Transform},
     wayland::compositor::{SurfaceAttributes, TraversalAction, with_surface_tree_downward},
 };
@@ -185,16 +188,17 @@ fn paint(
     let format = Fourcc::Abgr8888;
     let dimensions = (raster_size.w, raster_size.h);
     let mut image = renderer.create_buffer(format, dimensions.into())?;
-    let mut target = renderer.bind(&mut image)?;
-    let damage = [Rectangle::from_size(raster_size)];
-    let mut frame = renderer.render(&mut target, dimensions.into(), Transform::Normal)?;
-    frame.clear(Color32F::TRANSPARENT, &damage)?;
-    draw_render_elements(&mut frame, f64::from(scale), &elements, &damage)?;
-    let _ = frame.finish()?;
+    {
+        let mut target = renderer.bind(&mut image)?;
+        let damage = [Rectangle::from_size(raster_size)];
+        let mut frame = renderer.render(&mut target, dimensions.into(), Transform::Normal)?;
+        frame.clear(Color32F::TRANSPARENT, &damage)?;
+        draw_render_elements(&mut frame, f64::from(scale), &elements, &damage)?;
+        let _ = frame.finish()?;
+    }
 
-    let mapping =
-        renderer.copy_framebuffer(&target, Rectangle::from_size(dimensions.into()), format)?;
-    let mut pixels = renderer.map_texture(&mapping)?.to_vec();
+    // SAFETY: Pixman created this owned ABGR8888 image, and drawing finished above.
+    let mut pixels = unsafe { read_pixels(&image) }?;
     if !layer.popup {
         with_app_id(&layer.surface, |app_id| {
             for region in chrome.regions(app_id, bounds.size) {
@@ -219,6 +223,38 @@ fn paint(
     })
 }
 
+/// # Safety
+/// `image` must own an ABGR8888 buffer with every visible pixel initialized.
+unsafe fn read_pixels(image: &Image<'static, 'static>) -> Result<Vec<u8>> {
+    let row_bytes = image.width() * 4;
+    let stride = image.stride();
+    let height = image.height();
+    ensure!(
+        row_bytes > 0 && height > 0 && stride >= row_bytes,
+        "invalid Pixman row stride"
+    );
+    let length = stride
+        .checked_mul(height)
+        .filter(|&length| length <= isize::MAX as usize)
+        .context("Pixman pixel buffer is too large")?;
+
+    // SAFETY: The owned buffer stays borrowed until all visible pixels are copied.
+    let data = unsafe { image.data().cast::<u8>() };
+    ensure!(!data.is_null(), "missing Pixman pixels");
+    if stride == row_bytes {
+        // SAFETY: The entire checked length is occupied by initialized visible pixels.
+        let bytes = unsafe { std::slice::from_raw_parts(data, length) };
+        return Ok(bytes.to_vec());
+    }
+    let mut pixels = Vec::with_capacity(row_bytes * height);
+    for row in 0..height {
+        // SAFETY: The row starts within the checked buffer and only visible pixels are read.
+        let bytes = unsafe { std::slice::from_raw_parts(data.add(row * stride), row_bytes) };
+        pixels.extend_from_slice(bytes);
+    }
+    Ok(pixels)
+}
+
 pub(super) fn send_callbacks(surface: &WlSurface, time: u32) {
     with_surface_tree_downward(
         surface,
@@ -237,4 +273,39 @@ pub(super) fn send_callbacks(surface: &WlSurface, time: u32) {
         },
         |_, _, &()| true,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::backend::renderer::ExportMem;
+
+    #[test]
+    fn direct_readback_matches_pixman_export_with_alpha_and_odd_width() -> Result<()> {
+        let mut renderer = PixmanRenderer::new()?;
+        let size = (7, 4);
+        let format = Fourcc::Abgr8888;
+        let mut image = renderer.create_buffer(format, size.into())?;
+        let expected = {
+            let mut target = renderer.bind(&mut image)?;
+            let mut frame = renderer.render(&mut target, size.into(), Transform::Normal)?;
+            frame.clear(Color32F::TRANSPARENT, &[Rectangle::from_size(size.into())])?;
+            frame.clear(
+                Color32F::new(0.2, 0.4, 0.1, 0.5),
+                &[Rectangle::new((1, 1).into(), (3, 2).into())],
+            )?;
+            let _ = frame.finish()?;
+            let mapping =
+                renderer.copy_framebuffer(&target, Rectangle::from_size(size.into()), format)?;
+            renderer.map_texture(&mapping)?.to_vec()
+        };
+
+        // SAFETY: The renderer allocated this ABGR8888 image and filled it above.
+        let pixels = unsafe { read_pixels(&image) }?;
+        assert_eq!(pixels.len(), 7 * 4 * 4);
+        assert_eq!(pixels, expected);
+        assert_eq!(pixels[3], 0);
+        assert_eq!(pixels[(7 + 1) * 4 + 3], 128);
+        Ok(())
+    }
 }

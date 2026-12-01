@@ -11,6 +11,7 @@ mod web;
 use std::{env, net::SocketAddr, path::PathBuf, process::ExitCode, thread};
 
 use anyhow::{Context, Result, anyhow};
+use axum::serve::ListenerExt;
 use tokio::{net::TcpListener, sync::watch};
 
 #[tokio::main]
@@ -51,6 +52,11 @@ async fn run() -> Result<()> {
         listener.local_addr()?
     );
 
+    let listener = listener.tap_io(|stream| {
+        if let Err(error) = stream.set_nodelay(true) {
+            eprintln!("Set TCP_NODELAY on the workspace connection: {error}");
+        }
+    });
     let mut lifetime = snapshot_rx.clone();
     tokio::select! {
         result = axum::serve(listener, web::routes(web, snapshot_rx, input_tx)) => {
