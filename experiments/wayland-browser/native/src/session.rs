@@ -18,7 +18,7 @@ use futures_util::{
 use tokio::{
     net::TcpStream,
     runtime::Builder,
-    sync::{Notify, mpsc, oneshot},
+    sync::{Notify, mpsc, oneshot, watch},
     time::{sleep, timeout},
 };
 use tokio_tungstenite::{
@@ -43,6 +43,7 @@ const RESERVED_INPUT_CAPACITY: usize = 32;
 const PENDING_MESSAGES: usize = 1;
 const RETRY_DELAY: Duration = Duration::from_millis(750);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const FRAME_CREDIT_HEADER: &str = "x-subtract-frame-credit";
 
 #[derive(Debug)]
 pub(crate) enum Event {
@@ -101,9 +102,15 @@ struct Capabilities {
     regions: bool,
     scenes: bool,
     trace_latency: bool,
+    frame_credit: bool,
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Connected {
+    socket: Socket,
+    frame_credit: bool,
+}
 
 impl Endpoint {
     fn parse(address: &str, capabilities: Capabilities) -> Result<Self> {
@@ -155,12 +162,21 @@ impl Endpoint {
                     .insert("x-subtract-scroll-trace", HeaderValue::from_static("1"));
             }
         }
+        if self.requests_frame_credit() {
+            request
+                .headers_mut()
+                .insert(FRAME_CREDIT_HEADER, HeaderValue::from_static("1"));
+        }
         if self.capabilities.scenes {
             request
                 .headers_mut()
                 .insert("x-subtract-scenes", HeaderValue::from_static("1"));
         }
         Ok(request)
+    }
+
+    fn requests_frame_credit(&self) -> bool {
+        self.capabilities.regions && self.capabilities.frame_credit
     }
 }
 
@@ -185,6 +201,7 @@ impl Connection {
             regions: !env::var_os("SUBTRACT_LEGACY_FRAMES").is_some_and(|value| value == "1"),
             scenes: !env::var_os("SUBTRACT_LEGACY_SCENES").is_some_and(|value| value == "1"),
             trace_latency,
+            frame_credit: !env::var_os("SUBTRACT_FRAME_CREDIT").is_some_and(|value| value == "0"),
         };
         let endpoint = Endpoint::parse(endpoint, capabilities)?;
         let runtime = Builder::new_current_thread().enable_all().build()?;
@@ -237,10 +254,10 @@ async fn connect_loop(
     let mut last_error = String::new();
     while !input.is_closed() {
         let result = match connect(endpoint).await {
-            Ok(socket) => {
+            Ok(connected) => {
                 last_error.clear();
                 exchange(
-                    socket,
+                    connected,
                     &mut input,
                     &gate,
                     generation,
@@ -268,35 +285,44 @@ async fn connect_loop(
     }
 }
 
-async fn connect(endpoint: &Endpoint) -> Result<Socket> {
+async fn connect(endpoint: &Endpoint) -> Result<Connected> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(MAX_FRAME_MESSAGE_BYTES))
         .max_frame_size(Some(MAX_FRAME_MESSAGE_BYTES));
-    let (socket, _) = timeout(
+    let (socket, response) = timeout(
         CONNECT_TIMEOUT,
         connect_async_with_config(endpoint.request()?, Some(config), true),
     )
     .await
     .context("timed out connecting to Smithay")?
     .context("connect to Smithay")?;
-    Ok(socket)
+    Ok(Connected {
+        socket,
+        frame_credit: endpoint.requests_frame_credit()
+            && response
+                .headers()
+                .get(FRAME_CREDIT_HEADER)
+                .is_some_and(|value| value == "1"),
+    })
 }
 
 async fn exchange(
-    socket: Socket,
+    connected: Connected,
     input: &mut mpsc::Receiver<QueuedInput>,
     gate: &InputGate,
     generation: u64,
     trace_latency: bool,
     deliver: impl FnMut(Event) -> bool,
 ) -> Result<()> {
-    let (sink, stream) = socket.split();
+    let (sink, stream) = connected.socket.split();
     let (pending, messages) = mpsc::channel(PENDING_MESSAGES);
+    let (acknowledge, frame_receipts) = watch::channel(0);
+    let credit = connected.frame_credit.then_some(&acknowledge);
     // A blocked decoder or window upload must leave the socket sink available for input.
     tokio::select! {
-        result = receive_messages(stream, pending, trace_latency) => result,
+        result = receive_messages(stream, pending, trace_latency, credit) => result,
         result = decode_messages(messages, gate, generation, deliver, decode) => result,
-        result = send_inputs(sink, input, gate, generation) => result,
+        result = send_inputs(sink, input, gate, generation, frame_receipts) => result,
     }
 }
 
@@ -304,6 +330,7 @@ async fn receive_messages(
     mut stream: SplitStream<Socket>,
     pending: mpsc::Sender<Incoming>,
     trace_latency: bool,
+    frame_credit: Option<&watch::Sender<u64>>,
 ) -> Result<()> {
     while let Some(message) = stream
         .next()
@@ -314,6 +341,13 @@ async fn receive_messages(
         match message {
             Message::Text(_) | Message::Binary(_) => {
                 let received = trace_latency.then(Instant::now);
+                // Binary updates consume server credit until their complete WebSocket
+                // message is read, independently of decoding and AppKit's update queue.
+                if let Some(frame_credit) = frame_credit
+                    && message.is_binary()
+                {
+                    frame_credit.send_modify(|count| *count += 1);
+                }
                 if pending.send(Incoming { message, received }).await.is_err() {
                     return Ok(());
                 }
@@ -403,11 +437,19 @@ async fn send_inputs(
     input: &mut mpsc::Receiver<QueuedInput>,
     gate: &InputGate,
     generation: u64,
+    mut frame_receipts: watch::Receiver<u64>,
 ) -> Result<()> {
     loop {
         tokio::select! {
             _ = gate.overflow.notified() => {
                 return Err(anyhow!("input queue filled, reconnecting to reset input"));
+            }
+            changed = frame_receipts.changed() => {
+                changed.context("receive a Smithay frame acknowledgement count")?;
+                let received = *frame_receipts.borrow_and_update();
+                sink.send(Message::text(format!(r#"{{"type":"frame_ack","received":{received}}}"#)))
+                    .await
+                    .context("acknowledge received Smithay frames")?;
             }
             next = input.recv() => {
                 let Some(next) = next else { return Ok(()) };
@@ -451,6 +493,7 @@ mod tests {
                     regions: true,
                     scenes: true,
                     trace_latency: false,
+                    frame_credit: false,
                 },
             )
             .expect("accept loopback endpoint")
@@ -497,6 +540,29 @@ mod tests {
                 request.headers().get("x-subtract-scroll-trace"),
                 regions.then_some(&HeaderValue::from_static("1")),
             );
+        }
+    }
+
+    #[test]
+    fn advertises_frame_credit_only_when_enabled_with_binary_regions() {
+        for regions in [false, true] {
+            for frame_credit in [false, true] {
+                let request = Endpoint::parse(
+                    "http://localhost",
+                    Capabilities {
+                        regions,
+                        frame_credit,
+                        ..Capabilities::default()
+                    },
+                )
+                .expect("accept loopback endpoint")
+                .request()
+                .expect("create session request");
+                assert_eq!(
+                    request.headers().get(FRAME_CREDIT_HEADER),
+                    (regions && frame_credit).then_some(&HeaderValue::from_static("1")),
+                );
+            }
         }
     }
 
@@ -690,5 +756,148 @@ mod tests {
         })
         .await
         .expect("session remains live while a window update is pending");
+    }
+
+    #[tokio::test]
+    async fn binary_receipts_and_input_flow_before_appkit_applies_a_frame() {
+        use tokio_tungstenite::{accept_hdr_async, tungstenite::handshake::server::Response};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a loopback server");
+        let endpoint = Endpoint::parse(
+            &format!("http://{}", listener.local_addr().expect("server address")),
+            Capabilities {
+                regions: true,
+                frame_credit: true,
+                ..Capabilities::default()
+            },
+        )
+        .expect("parse loopback address");
+        let (ready, client_ready) = oneshot::channel();
+        let (finished, client_finished) = oneshot::channel();
+
+        let server = async {
+            let (stream, _) = listener.accept().await.expect("accept native client");
+            #[expect(
+                clippy::result_large_err,
+                reason = "the WebSocket handshake callback requires an owned error response"
+            )]
+            let mut socket =
+                accept_hdr_async(stream, |request: &Request, mut response: Response| {
+                    assert_eq!(request.headers()[FRAME_CREDIT_HEADER], "1");
+                    response
+                        .headers_mut()
+                        .insert(FRAME_CREDIT_HEADER, HeaderValue::from_static("1"));
+                    Ok(response)
+                })
+                .await
+                .expect("upgrade WebSocket with frame credit");
+            socket
+                .send(Message::text(r#"{"type":"state","windows":[]}"#))
+                .await
+                .expect("send state");
+            for id in 1..=3 {
+                let mut frame = b"SRG2".to_vec();
+                for word in [id, id, 0_u32, 0, 64, 64] {
+                    frame.extend_from_slice(&word.to_be_bytes());
+                }
+                frame.extend_from_slice(&[0, 2, 0, 0]);
+                socket
+                    .send(Message::binary(frame))
+                    .await
+                    .expect("send a binary update");
+            }
+            let mut acknowledged = 0;
+            let mut pointer_seen = false;
+            while acknowledged < 3 || !pointer_seen {
+                let text = socket
+                    .next()
+                    .await
+                    .expect("receive message")
+                    .expect("read message")
+                    .into_text()
+                    .expect("message is JSON");
+                let value: serde_json::Value =
+                    serde_json::from_str(&text).expect("parse message JSON");
+                match value["type"].as_str() {
+                    Some("frame_ack") => {
+                        let next = value["received"].as_u64().expect("acknowledgement count");
+                        assert!(
+                            next > acknowledged && next <= 3,
+                            "cumulative count must advance"
+                        );
+                        acknowledged = next;
+                    }
+                    Some("pointer_leave") => {
+                        assert_eq!(value["id"], 4);
+                        pointer_seen = true;
+                    }
+                    _ => panic!("unexpected message {value}"),
+                }
+            }
+            ready
+                .send(())
+                .expect("notify AppKit that the last binary receipt and the input arrived");
+            client_finished
+                .await
+                .expect("wait for the client to apply the updates");
+        };
+
+        let client = async {
+            let connected = connect(&endpoint).await.expect("connect native client");
+            assert!(connected.frame_credit, "server confirmed frame credit");
+            let (input, mut pending) = mpsc::channel(INPUT_CAPACITY);
+            let (events, mut delivered) = mpsc::unbounded_channel();
+            let gate = InputGate::default();
+            let session = exchange(connected, &mut pending, &gate, 1, false, |event| {
+                events.send(event).is_ok()
+            });
+            let appkit = async {
+                let Some(Event::Update {
+                    update: Update::State { .. },
+                    applied,
+                    ..
+                }) = delivered.recv().await
+                else {
+                    panic!("initial state must arrive first");
+                };
+                input
+                    .send(QueuedInput {
+                        generation: 1,
+                        input: Input::PointerLeave { id: 4 },
+                    })
+                    .await
+                    .expect("queue a native input");
+                client_ready
+                    .await
+                    .expect("receive frame credit despite waiting for AppKit state");
+                assert!(
+                    delivered.try_recv().is_err(),
+                    "binary frames remain ordered behind AppKit state"
+                );
+                applied.send(()).expect("apply initial state");
+                for expected in 1..=3 {
+                    let Some(Event::Update {
+                        update: Update::Frame(frame),
+                        applied,
+                        ..
+                    }) = delivered.recv().await
+                    else {
+                        panic!("expected an ordered frame update");
+                    };
+                    assert_eq!(frame.id, expected);
+                    applied.send(()).expect("apply frame");
+                }
+                drop(input);
+                finished.send(()).expect("report the last applied frame");
+            };
+            let _ = tokio::join!(session, appkit);
+        };
+        timeout(Duration::from_secs(3), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .expect("binary receipts do not wait for AppKit");
     }
 }

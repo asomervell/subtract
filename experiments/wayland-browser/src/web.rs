@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    ops::Bound::{Excluded, Unbounded},
     path::PathBuf,
     sync::{
         Arc,
@@ -28,6 +29,7 @@ use crate::{
     apps::{RemoteApp, launchable_apps},
     compositor::{MAX_CLIPBOARD_BYTES, unpremultiply},
     controls::ControlSender,
+    frame_credit::{self, FrameCredit},
     regions,
     session::{Control, Frame, Input, Snapshot, Update},
     trace,
@@ -51,12 +53,19 @@ struct Rendering {
     regions: bool,
     scenes: bool,
     trace: bool,
+    frame_credit: bool,
     launchable_apps: &'static [RemoteApp],
 }
 
 #[derive(Deserialize)]
 struct Capabilities {
     scenes: Option<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Receipt {
+    FrameAck { received: u64 },
 }
 
 pub(crate) fn routes(
@@ -109,6 +118,10 @@ async fn upgrade(
             .is_some_and(|value| value == "1");
     let rendering = Rendering {
         regions,
+        frame_credit: regions
+            && headers
+                .get(frame_credit::HEADER)
+                .is_some_and(|value| value == "1"),
         trace: regions
             && headers
                 .get("x-subtract-scroll-trace")
@@ -125,10 +138,16 @@ async fn upgrade(
     } else {
         MAX_INPUT_BYTES
     };
-    request
+    let mut response = request
         .max_message_size(max_input)
         .max_frame_size(max_input)
-        .on_upgrade(move |socket| session(socket, state, native, rendering))
+        .on_upgrade(move |socket| session(socket, state, native, rendering));
+    if rendering.frame_credit {
+        response
+            .headers_mut()
+            .insert(frame_credit::HEADER, HeaderValue::from_static("1"));
+    }
+    response
 }
 
 pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
@@ -162,12 +181,25 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
         return;
     }
     let (output, mut incoming) = socket.split();
+    let (credit, acknowledgements) = if rendering.frame_credit {
+        let (credit, acknowledgements) = FrameCredit::new();
+        (Some(credit), Some(acknowledgements))
+    } else {
+        (None, None)
+    };
     tokio::select! {
-        _ = transmit(output, state.snapshot, id, rendering) => {},
+        _ = transmit(output, state.snapshot, id, rendering, credit) => {},
         _ = async {
             while let Some(Ok(message)) = incoming.next().await {
                 match message {
                     Message::Text(text) => {
+                        if let Some(acknowledgements) = &acknowledgements
+                            && text.len() <= MAX_INPUT_BYTES
+                            && let Ok(Receipt::FrameAck { received }) = serde_json::from_str(&text)
+                        {
+                            acknowledgements.receive(received);
+                            continue;
+                        }
                         if let Some(mut input) = parse_input(&text, native) {
                             let received = scroll_received_at(&mut input, rendering.trace);
                             if state.input.send(Control::Input(id, input, received)).await.is_err() {
@@ -214,14 +246,27 @@ async fn transmit(
     mut snapshots: watch::Receiver<Snapshot>,
     id: u64,
     rendering: Rendering,
+    mut credit: Option<FrameCredit>,
 ) -> anyhow::Result<()> {
-    let mut previous = snapshots.borrow_and_update().clone();
-    send_changes(&mut socket, id, None, &previous, rendering).await?;
+    let mut previous = None;
     loop {
-        snapshots.changed().await?;
-        let next = snapshots.borrow_and_update().clone();
-        send_changes(&mut socket, id, Some(&previous), &next, rendering).await?;
-        previous = next;
+        let mut next = snapshots.borrow_and_update().clone();
+        let blocked = send_changes(
+            &mut socket,
+            id,
+            previous.as_ref(),
+            &mut next,
+            rendering,
+            credit.as_mut(),
+        )
+        .await?;
+        previous = Some(next);
+        if let Some((credit, bytes)) = credit.as_mut().zip(blocked) {
+            // A stalled connection should draw from the newest snapshot as soon as it can send.
+            credit.wait_for(bytes).await?;
+        } else {
+            snapshots.changed().await?;
+        }
     }
 }
 
@@ -229,9 +274,10 @@ async fn send_changes(
     socket: &mut Output,
     id: u64,
     previous: Option<&Snapshot>,
-    next: &Snapshot,
+    next: &mut Snapshot,
     rendering: Rendering,
-) -> anyhow::Result<()> {
+    mut credit: Option<&mut FrameCredit>,
+) -> anyhow::Result<Option<usize>> {
     if previous.is_none_or(|old| old.windows != next.windows) {
         send(
             socket,
@@ -289,7 +335,16 @@ async fn send_changes(
             }
         }
     }
-    for (surface, frame) in &next.frames {
+    let cursor = credit.as_deref().and_then(FrameCredit::cursor);
+    let upper = cursor.map_or(Unbounded, Excluded);
+    let frames = next.frames.range((upper, Unbounded)).chain(
+        cursor
+            .into_iter()
+            .flat_map(|surface| next.frames.range(..=surface)),
+    );
+    let mut blocked = None;
+    let mut skipped = Vec::new();
+    for (surface, frame) in frames {
         if rendering.scenes && next.scenes.contains_key(surface) {
             continue;
         }
@@ -299,20 +354,50 @@ async fn send_changes(
         if !used_scene && old.is_some_and(|old| Arc::ptr_eq(old, frame)) {
             continue;
         }
+        if blocked.is_some() {
+            skipped.push(*surface);
+            continue;
+        }
         if rendering.regions {
             let base = if used_scene {
                 None
             } else {
                 old.map(Arc::as_ref)
             };
-            send_regions(socket, id, frame, base, rendering.trace).await?;
+            blocked = send_regions(
+                socket,
+                id,
+                frame,
+                base,
+                rendering.trace,
+                credit.as_deref_mut(),
+            )
+            .await?;
+            if blocked.is_some() {
+                skipped.push(*surface);
+            }
         } else {
             let frame = frame.clone();
             let message = tokio::task::spawn_blocking(move || legacy_frame(&frame)).await??;
             socket.send(message).await?;
         }
     }
-    Ok(())
+    keep_unsent_bases(next, previous, &skipped);
+    Ok(blocked)
+}
+
+fn keep_unsent_bases(next: &mut Snapshot, previous: Option<&Snapshot>, skipped: &[u32]) {
+    for &surface in skipped {
+        if let Some(frame) = previous.and_then(|old| old.frames.get(&surface)) {
+            next.frames.insert(surface, Arc::clone(frame));
+        } else {
+            next.frames.remove(&surface);
+        }
+        // The client still displays the old scene until the replacement raster arrives.
+        if let Some(scene) = previous.and_then(|old| old.scenes.get(&surface)) {
+            next.scenes.insert(surface, Arc::clone(scene));
+        }
+    }
 }
 
 async fn send_regions(
@@ -321,16 +406,27 @@ async fn send_regions(
     frame: &Frame,
     base: Option<&Frame>,
     trace_enabled: bool,
-) -> anyhow::Result<()> {
-    if let Some(trace) = frame.trace.as_ref().filter(|_| trace_enabled) {
-        let packetize_started = Instant::now();
-        let bytes = regions::encode(frame, base, Some(trace.id));
-        let size = bytes.len();
-        let send_started = Instant::now();
-        socket.send(Message::Binary(bytes.into())).await?;
+    credit: Option<&mut FrameCredit>,
+) -> anyhow::Result<Option<usize>> {
+    let traced = frame.trace.as_ref().filter(|_| trace_enabled);
+    let packetize_started = traced.map(|_| Instant::now());
+    let bytes = regions::encode(frame, base, traced.map(|trace| trace.id));
+    let size = bytes.len();
+    let mut in_flight_bytes = 0;
+    if let Some(credit) = credit {
+        if !credit.reserve(frame.surface, size) {
+            return Ok(Some(size));
+        }
+        in_flight_bytes = credit.bytes();
+    }
+    let send_started = traced.map(|_| Instant::now());
+    socket.send(Message::Binary(bytes.into())).await?;
+    if let (Some(trace), Some(packetize_started), Some(send_started)) =
+        (traced, packetize_started, send_started)
+    {
         let sent = Instant::now();
         eprintln!(
-            "wayland_trace_send connection={connection} frame={} window={} surface={} bytes={size} encoded_to_packet_ms={:.3} packetize_ms={:.3} send_start_ms={:.3} send_return_ms={:.3} socket_send_ms={:.3}",
+            "wayland_trace_send connection={connection} frame={} window={} surface={} bytes={size} encoded_to_packet_ms={:.3} packetize_ms={:.3} send_start_ms={:.3} send_return_ms={:.3} socket_send_ms={:.3} in_flight_bytes={in_flight_bytes}",
             trace.id,
             frame.id,
             frame.surface,
@@ -340,11 +436,8 @@ async fn send_regions(
             crate::trace::ms(sent),
             (sent - send_started).as_secs_f64() * 1_000.0,
         );
-    } else {
-        let bytes = regions::encode(frame, base, None);
-        socket.send(Message::Binary(bytes.into())).await?;
     }
-    Ok(())
+    Ok(None)
 }
 
 fn removed_surfaces(old: &Snapshot, next: &Snapshot, rendering: Rendering) -> BTreeMap<u32, u32> {
@@ -391,6 +484,115 @@ async fn send(socket: &mut Output, update: Update<'_>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Tile;
+    use std::time::Duration;
+    use tokio::{net::TcpListener, time::timeout};
+    use tokio_tungstenite::tungstenite::{Message as ClientMessage, client::IntoClientRequest};
+
+    #[tokio::test]
+    async fn throttled_native_reader_resumes_at_latest_frame_from_actual_base() -> anyhow::Result<()>
+    {
+        let scratch = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = listener.local_addr()?;
+        let (sender, controls) = crate::controls::channel()?;
+        let fixed = Arc::new(Tile {
+            x: 128,
+            y: 0,
+            width: 128,
+            height: 128,
+            png: vec![9; 512 * 1024],
+        });
+        let snapshot = |value| Snapshot {
+            frames: BTreeMap::from([(
+                1,
+                Arc::new(Frame {
+                    id: 1,
+                    surface: 1,
+                    x: 0,
+                    y: 0,
+                    width: 256,
+                    height: 128,
+                    scale: 2,
+                    popup: false,
+                    trace: None,
+                    tiles: vec![
+                        Arc::new(Tile {
+                            x: 0,
+                            y: 0,
+                            width: 128,
+                            height: 128,
+                            png: vec![value],
+                        }),
+                        Arc::clone(&fixed),
+                    ],
+                    pixels: Arc::new(Vec::new()),
+                }),
+            )]),
+            ..Snapshot::default()
+        };
+        let (publisher, snapshots) = watch::channel(snapshot(1));
+        let app = routes(scratch.path().to_owned(), snapshots, sender);
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+        let mut request = format!("ws://{endpoint}/session").into_client_request()?;
+        request
+            .headers_mut()
+            .insert(header::ORIGIN, format!("http://{endpoint}").parse()?);
+        for (key, value) in [
+            ("x-subtract-native", "1"),
+            ("x-subtract-regions", "1"),
+            ("x-subtract-raster-scale", "2"),
+            (frame_credit::HEADER, "1"),
+        ] {
+            request
+                .headers_mut()
+                .insert(key, HeaderValue::from_static(value));
+        }
+        let (mut client, response) = tokio_tungstenite::connect_async(request).await?;
+        assert_eq!(response.headers()[frame_credit::HEADER], "1");
+        assert!(matches!(
+            client.next().await,
+            Some(Ok(ClientMessage::Text(_)))
+        ));
+        let Some(Ok(ClientMessage::Binary(first))) = client.next().await else {
+            anyhow::bail!("expected oversized reset");
+        };
+        assert!(first.len() > 512 * 1024);
+        assert_eq!(first[28], 2);
+        publisher.send(snapshot(2))?;
+        client
+            .send(ClientMessage::Text(
+                r#"{"type":"frame_ack","received":2}"#.into(),
+            ))
+            .await?;
+        assert!(
+            timeout(Duration::from_millis(40), client.next())
+                .await
+                .is_err()
+        );
+        publisher.send(snapshot(3))?;
+        client
+            .send(ClientMessage::Text(
+                r#"{"type":"frame_ack","received":1}"#.into(),
+            ))
+            .await?;
+        let Some(Ok(ClientMessage::Binary(latest))) =
+            timeout(Duration::from_secs(2), client.next()).await?
+        else {
+            anyhow::bail!("expected latest update after acknowledgement");
+        };
+        assert_eq!(latest[28], 0, "the actual base is still available");
+        assert_eq!(&latest[30..32], &[0, 1], "the stable tile is reused");
+        assert_eq!(&latest[52..], &[3], "the intermediate tile is skipped");
+        assert!(
+            timeout(Duration::from_millis(40), client.next())
+                .await
+                .is_err()
+        );
+        drop(controls);
+        server.abort();
+        Ok(())
+    }
 
     #[test]
     fn full_frames_keep_logical_bounds_and_encode_the_backing_pixels() {

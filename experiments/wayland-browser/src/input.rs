@@ -116,7 +116,7 @@ impl BrowserSeat {
                 if self.scroll(desktop, id, (x, y).into(), delta_y, time)
                     && let Some(((connection, received), input)) = trace.zip(trace_id)
                 {
-                    desktop.trace_scroll(id, connection, input, received);
+                    desktop.trace_scroll(id, connection, input, received, delta_y);
                 }
             }
             Input::Resize { id, width, height } => desktop.resize_window(id, width, height),

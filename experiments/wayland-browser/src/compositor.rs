@@ -401,12 +401,25 @@ impl Desktop {
         self.clipboard.controller(&self.seat, controller);
     }
 
-    pub(crate) fn trace_scroll(&mut self, window: u32, connection: u64, input: u64, at: Instant) {
+    pub(crate) fn trace_scroll(
+        &mut self,
+        window: u32,
+        connection: u64,
+        input: u64,
+        at: Instant,
+        delta_y: f64,
+    ) {
         if trace::active()
             && let Some(toplevel) = self.windows.get(&window)
         {
-            self.trace
-                .scroll(toplevel.wl_surface().id(), connection, window, input, at);
+            self.trace.scroll(
+                toplevel.wl_surface().id(),
+                connection,
+                window,
+                input,
+                at,
+                delta_y,
+            );
         }
     }
 

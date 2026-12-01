@@ -2,6 +2,7 @@ mod apps;
 mod compositor;
 mod controls;
 mod file_transfer;
+mod frame_credit;
 mod input;
 mod regions;
 mod session;

@@ -124,6 +124,7 @@ impl Wayland {
         window: u32,
         input: u64,
         received: Instant,
+        delta_y: f64,
     ) {
         let dispatched = Instant::now();
         let scrolls = self
@@ -138,8 +139,9 @@ impl Wayland {
         scrolls.last_input = input;
         scrolls.count += 1;
         scrolls.last_flushed = None;
+        let direction = if delta_y > 0.0 { "down" } else { "up" };
         eprintln!(
-            "wayland_trace_input connection={connection} window={window} input={input} received_ms={:.2} dispatch_ms={:.2}",
+            "wayland_trace_input connection={connection} window={window} input={input} received_ms={:.2} dispatch_ms={:.2} direction={direction}",
             ms(received),
             ms(dispatched),
         );
@@ -204,9 +206,9 @@ mod tests {
     fn first_candidate_survives_later_commits_before_capture() {
         let mut wayland = Wayland::default();
         let surface = ObjectId::null();
-        wayland.scroll(surface.clone(), 3, 5, 7, Instant::now());
+        wayland.scroll(surface.clone(), 3, 5, 7, Instant::now(), 1.0);
         wayland.flushed();
-        wayland.scroll(surface.clone(), 3, 5, 8, Instant::now());
+        wayland.scroll(surface.clone(), 3, 5, 8, Instant::now(), -1.0);
         wayland.flushed();
         let first = Instant::now() + Duration::from_millis(1);
         let latest = first + Duration::from_millis(2);
@@ -230,7 +232,7 @@ mod tests {
     fn stale_scrolls_are_not_attributed_to_later_app_commits() {
         let mut wayland = Wayland::default();
         let surface = ObjectId::null();
-        wayland.scroll(surface.clone(), 3, 5, 7, Instant::now());
+        wayland.scroll(surface.clone(), 3, 5, 7, Instant::now(), 1.0);
         wayland.committed(
             surface.clone(),
             Instant::now() + MAX_RESPONSE_AGE + Duration::from_millis(1),

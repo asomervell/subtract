@@ -102,6 +102,13 @@ its input loop and uploads the changed regions to existing wgpu textures. It
 uses Metal to draw each toplevel and its popups in an AppKit window. A client
 or server from before region support can still exchange full-window PNGs.
 
+Current native clients acknowledge binary updates after reading them from the
+socket. The server keeps at most four packets or 512 KiB in flight. A larger
+update waits for an empty queue and travels alone. While it waits, the server
+keeps the latest captured state and computes the next delta from what it
+actually sent. Use `SUBTRACT_FRAME_CREDIT=0` on the Mac to test the prior queue
+behavior against the same server.
+
 Set `SUBTRACT_LATENCY_TRACE=1` on the native client to log click-to-present
 timings. The trace pairs a left-click with the next window update submitted
 to Metal, and a right-click with the next popup update. Test with isolated

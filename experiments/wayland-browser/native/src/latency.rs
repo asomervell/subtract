@@ -283,8 +283,18 @@ fn trace_client_frame(
     timing: &UpdateTiming,
     upload_in: Duration,
 ) {
+    let damage_top = frame.regions.iter().map(|region| region.y).min();
+    let damage_bottom = frame
+        .regions
+        .iter()
+        .map(|region| region.y + region.height)
+        .max();
+    let damage = match (damage_top, damage_bottom) {
+        (Some(top), Some(bottom)) => format!("{top}-{bottom}"),
+        _ => "none".to_owned(),
+    };
     eprintln!(
-        "wayland_trace_client_frame frame={trace_id} window={} surface={} received_ms={:.2} width={} height={} scale={} popup={} regions={} encoded_bytes={} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2}",
+        "wayland_trace_client_frame frame={trace_id} window={} surface={} received_ms={:.2} width={} height={} scale={} popup={} regions={} encoded_bytes={} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2} damage_y={damage}",
         frame.id,
         frame.surface,
         trace_timestamp(timing.received),
