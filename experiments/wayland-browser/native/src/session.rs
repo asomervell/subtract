@@ -82,13 +82,19 @@ struct QueuedInput {
 
 struct Endpoint {
     authority: String,
-    accept_regions: bool,
+    capabilities: Capabilities,
+}
+
+#[derive(Default)]
+struct Capabilities {
+    regions: bool,
+    scenes: bool,
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 impl Endpoint {
-    fn parse(address: &str, accept_regions: bool) -> Result<Self> {
+    fn parse(address: &str, capabilities: Capabilities) -> Result<Self> {
         let uri: Uri = address.parse().context("parse Smithay session address")?;
         let authority = uri
             .authority()
@@ -104,7 +110,7 @@ impl Endpoint {
         );
         Ok(Self {
             authority: authority.as_str().to_owned(),
-            accept_regions,
+            capabilities,
         })
     }
 
@@ -119,10 +125,15 @@ impl Endpoint {
         request
             .headers_mut()
             .insert("x-subtract-native", HeaderValue::from_static("1"));
-        if self.accept_regions {
+        if self.capabilities.regions {
             request
                 .headers_mut()
                 .insert("x-subtract-regions", HeaderValue::from_static("1"));
+        }
+        if self.capabilities.scenes {
+            request
+                .headers_mut()
+                .insert("x-subtract-scenes", HeaderValue::from_static("1"));
         }
         Ok(request)
     }
@@ -134,9 +145,11 @@ impl Connection {
         proxy: EventLoopProxy<Event>,
         trace_latency: bool,
     ) -> Result<Self> {
-        let accept_regions =
-            !env::var_os("SUBTRACT_LEGACY_FRAMES").is_some_and(|value| value == "1");
-        let endpoint = Endpoint::parse(endpoint, accept_regions)?;
+        let capabilities = Capabilities {
+            regions: !env::var_os("SUBTRACT_LEGACY_FRAMES").is_some_and(|value| value == "1"),
+            scenes: !env::var_os("SUBTRACT_LEGACY_SCENES").is_some_and(|value| value == "1"),
+        };
+        let endpoint = Endpoint::parse(endpoint, capabilities)?;
         let runtime = Builder::new_current_thread().enable_all().build()?;
         let (input, receiver) = mpsc::channel(INPUT_CAPACITY);
         let gate = Arc::new(InputGate::default());
@@ -359,26 +372,34 @@ mod tests {
     fn constructs_the_browser_compatible_loopback_handshake() {
         for authority in ["127.0.0.1:8787", "localhost", "[::1]:8787"] {
             let origin = format!("http://{authority}");
-            let request = Endpoint::parse(&origin, true)
-                .expect("accept loopback endpoint")
-                .request()
-                .expect("create session request");
+            let request = Endpoint::parse(
+                &origin,
+                Capabilities {
+                    regions: true,
+                    scenes: true,
+                },
+            )
+            .expect("accept loopback endpoint")
+            .request()
+            .expect("create session request");
             assert_eq!(request.uri().path(), "/session");
             assert_eq!(request.uri().authority().expect("authority"), authority);
             assert_eq!(request.headers()[header::ORIGIN], origin);
             assert_eq!(request.headers()["x-subtract-native"], "1");
             assert_eq!(request.headers()["x-subtract-regions"], "1");
+            assert_eq!(request.headers()["x-subtract-scenes"], "1");
         }
     }
 
     #[test]
     fn legacy_mode_keeps_the_native_control_capability() {
-        let request = Endpoint::parse("http://localhost", false)
+        let request = Endpoint::parse("http://localhost", Capabilities::default())
             .expect("accept loopback endpoint")
             .request()
             .expect("create legacy session request");
         assert_eq!(request.headers()["x-subtract-native"], "1");
         assert!(!request.headers().contains_key("x-subtract-regions"));
+        assert!(!request.headers().contains_key("x-subtract-scenes"));
     }
 
     #[test]
@@ -391,7 +412,10 @@ mod tests {
             "http://localhost:8787/session",
             "http://localhost:8787/?token=bad",
         ] {
-            assert!(Endpoint::parse(address, true).is_err(), "{address}");
+            assert!(
+                Endpoint::parse(address, Capabilities::default()).is_err(),
+                "{address}"
+            );
         }
     }
 
@@ -401,7 +425,8 @@ mod tests {
             .await
             .expect("bind a loopback server");
         let address = format!("http://{}", listener.local_addr().expect("server address"));
-        let endpoint = Endpoint::parse(&address, true).expect("parse loopback address");
+        let endpoint =
+            Endpoint::parse(&address, Capabilities::default()).expect("parse loopback address");
         let (saw_input, mut input_seen) = oneshot::channel();
         let (finished, client_finished) = oneshot::channel();
 

@@ -1,6 +1,7 @@
 use std::{io::Write, os::fd::AsFd};
 
 use font8x8::{BASIC_FONTS, UnicodeFonts};
+use subtract_scene::Scene;
 use wayland_client::{
     Dispatch, QueueHandle,
     protocol::{wl_buffer, wl_shm, wl_shm_pool, wl_surface},
@@ -67,6 +68,22 @@ impl Pixels {
         }
     }
 
+    pub(crate) fn from_scene(scene: &Scene) -> Self {
+        let mut pixels = Self::new((scene.width as i32, scene.height as i32), 0);
+        for color_rect in scene.rectangles() {
+            pixels.fill(
+                Rect(
+                    color_rect.x as i32,
+                    color_rect.y as i32,
+                    color_rect.width as i32,
+                    color_rect.height as i32,
+                ),
+                color_rect.color,
+            );
+        }
+        pixels
+    }
+
     fn fill(&mut self, Rect(x, y, width, height): Rect, color: u32) {
         let pixel = color.to_ne_bytes();
         let columns = x.max(0)..(x + width).min(self.width);
@@ -104,23 +121,57 @@ impl Pixels {
     {
         let mut file = tempfile::tempfile()?;
         file.write_all(&self.bytes)?;
-        let stride = self.width * 4;
-        let pool = shm.create_pool(file.as_fd(), self.height * stride, qh, ());
-        let buffer = pool.create_buffer(
-            0,
-            self.width,
-            self.height,
-            stride,
+        commit_buffer(
+            &file,
+            (self.width, self.height),
             wl_shm::Format::Xrgb8888,
+            shm,
+            surface,
             qh,
-            (),
         );
-        pool.destroy();
-        surface.attach(Some(&buffer), 0, 0);
-        surface.damage(0, 0, self.width, self.height);
-        surface.commit();
         Ok(())
     }
+}
+
+pub(crate) fn commit_blank<D>(
+    (width, height): (i32, i32),
+    shm: &wl_shm::WlShm,
+    surface: &wl_surface::WlSurface,
+    qh: &QueueHandle<D>,
+) -> std::io::Result<()>
+where
+    D: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
+{
+    let file = tempfile::tempfile()?;
+    file.set_len(u64::from((width * height * 4) as u32))?;
+    commit_buffer(
+        &file,
+        (width, height),
+        wl_shm::Format::Argb8888,
+        shm,
+        surface,
+        qh,
+    );
+    Ok(())
+}
+
+fn commit_buffer<D>(
+    file: &impl AsFd,
+    (width, height): (i32, i32),
+    format: wl_shm::Format,
+    shm: &wl_shm::WlShm,
+    surface: &wl_surface::WlSurface,
+    qh: &QueueHandle<D>,
+) where
+    D: Dispatch<wl_shm_pool::WlShmPool, ()> + Dispatch<wl_buffer::WlBuffer, ()> + 'static,
+{
+    let stride = width * 4;
+    let pool = shm.create_pool(file.as_fd(), height * stride, qh, ());
+    let buffer = pool.create_buffer(0, width, height, stride, format, qh, ());
+    pool.destroy();
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage(0, 0, width, height);
+    surface.commit();
 }
 
 pub fn window(kind: WindowKind, count: u32) -> Pixels {

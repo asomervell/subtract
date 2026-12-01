@@ -1,12 +1,14 @@
 //! Messages carried by the browser session.
 
 use serde::{Deserialize, Serialize};
+use subtract_scene::Scene;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Update {
     State { windows: Vec<WindowState> },
     Frame(Frame),
+    Scene(SceneFrame),
     RemoveSurface { id: u32, surface: u32 },
 }
 
@@ -16,6 +18,16 @@ pub(crate) struct WindowState {
     pub(crate) title: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    #[serde(default)]
+    pub(crate) resizable: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SceneFrame {
+    pub(crate) id: u32,
+    pub(crate) surface: u32,
+    #[serde(flatten)]
+    pub(crate) scene: Scene,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,6 +61,12 @@ pub(crate) enum Input<'a> {
     PointerLeave {
         id: u32,
     },
+    Scroll {
+        id: u32,
+        x: i32,
+        y: i32,
+        delta_y: f64,
+    },
     Key {
         id: u32,
         code: &'a str,
@@ -60,6 +78,7 @@ pub(crate) enum Input<'a> {
 mod tests {
     use super::{Input, Update};
     use serde_json::{json, to_value};
+    use subtract_scene::Rectangle;
 
     #[test]
     fn reads_popup_offset_from_flat_frame() {
@@ -103,6 +122,33 @@ mod tests {
                 "button": 0,
                 "pressed": true
             })
+        );
+    }
+
+    #[test]
+    fn reads_a_scene_with_window_and_surface_ids() {
+        let message = json!({
+            "type": "scene",
+            "id": 2,
+            "surface": 4,
+            "width": 180,
+            "height": 100,
+            "commands": [{ "op": "rect", "x": 0, "y": 0, "width": 180,
+                           "height": 100, "color": 0x123456 }]
+        });
+        let Update::Scene(frame) = serde_json::from_value(message).expect("valid scene") else {
+            panic!("expected a scene update");
+        };
+        assert_eq!((frame.id, frame.surface), (2, 4));
+        assert_eq!(
+            frame.scene.rectangles(),
+            [Rectangle {
+                x: 0,
+                y: 0,
+                width: 180,
+                height: 100,
+                color: 0x12_34_56,
+            }]
         );
     }
 }

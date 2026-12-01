@@ -7,6 +7,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     version="$(awk -F '"' '$1 == "name = " && $2 == "wasm-bindgen" { getline; print $2; exit }' client/Cargo.lock)" \
     && test -n "$version" \
     && cargo install wasm-bindgen-cli --version "=$version" --locked
+COPY scene ./scene
 COPY client/src ./client/src
 COPY web ./web
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
@@ -20,6 +21,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libpixman-1-dev libxkbcommon-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
+COPY scene ./scene
 COPY src ./src
 COPY demo ./demo
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \

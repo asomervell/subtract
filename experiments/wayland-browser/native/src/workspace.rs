@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result};
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoopProxy},
     platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS},
@@ -22,9 +22,12 @@ use crate::{
     latency::Latency,
     layout::Layout,
     metal::{Layer, Metal, WindowSurface},
-    protocol::{Frame, Update, Window as RemoteWindow},
+    protocol::{Frame, Input, SceneUpdate, Update, Window as RemoteWindow},
+    scene::SceneLayer,
     session::{Connection, Event, UpdateTiming},
 };
+
+const MIN_EDITOR_SIZE: LogicalSize<u32> = LogicalSize::new(320, 200);
 
 pub(crate) struct Workspace {
     endpoint: String,
@@ -45,9 +48,19 @@ struct AppWindow {
     input: WindowInput,
     title: String,
     size: (u32, u32),
+    resizable: bool,
+    last_resize_sent: Option<LogicalSize<u32>>,
     content: Option<(u32, Layer)>,
+    scene: Option<(u32, SceneLayer)>,
+    scene_presentation: Option<ScenePresentation>,
     popups: BTreeMap<u32, Layer>,
     latency: Latency,
+}
+
+struct ScenePresentation {
+    timing: UpdateTiming,
+    commands: usize,
+    rectangles: u32,
 }
 
 impl Workspace {
@@ -112,6 +125,12 @@ impl Workspace {
                 }
                 Ok(())
             }
+            Update::Scene(scene) if !self.awaiting_state => {
+                if let Some(window) = self.windows.get_mut(&scene.id) {
+                    window.apply_scene(metal, &scene, timing);
+                }
+                Ok(())
+            }
             Update::RemoveSurface { id, surface } if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.remove_surface(surface);
@@ -138,6 +157,11 @@ impl Workspace {
             }
             if let Some(window) = self.windows.get_mut(&snapshot.id) {
                 window.update(&snapshot);
+                if self.awaiting_state
+                    && let Some(connection) = &self.connection
+                {
+                    window.forward_resize(snapshot.id, connection, window.window.inner_size());
+                }
             } else {
                 let id = snapshot.id;
                 let position = self.layout.position(event_loop, &snapshot, index);
@@ -155,6 +179,8 @@ impl Workspace {
         for window in self.windows.values_mut() {
             window.input = WindowInput::default();
             window.latency = Latency::default();
+            window.scene_presentation = None;
+            window.last_resize_sent = None;
             window.popups.clear();
             window
                 .window
@@ -192,19 +218,30 @@ impl Workspace {
                 }
             }
             WindowEvent::Moved(_) => self.layout.remember(id, &window.window),
-            WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Occluded(false) => {
+            WindowEvent::Resized(size) => {
+                if !self.awaiting_state
+                    && let Some(connection) = &self.connection
+                {
+                    window.forward_resize(id, connection, size);
+                }
+                window.window.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 window.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
                 let metal = self.metal.as_ref().context("Metal has not started")?;
                 let content = window.content.iter().map(|(_, layer)| layer);
-                if window
-                    .surface
-                    .draw(metal, window.size, content.chain(window.popups.values()))?
-                {
+                if window.surface.draw(
+                    metal,
+                    window.size,
+                    window.scene.as_ref().map(|(_, scene)| scene),
+                    content.chain(window.popups.values()),
+                )? {
                     window.latency.presented(id);
+                    if let Some(presentation) = window.scene_presentation.take() {
+                        presentation.presented(id);
+                    }
                 }
             }
             event if !self.awaiting_state => {
@@ -286,6 +323,19 @@ impl ApplicationHandler<Event> for Workspace {
     }
 }
 
+impl ScenePresentation {
+    fn presented(self, window: u32) {
+        eprintln!(
+            "wayland_scene window={window} receive_to_present_ms={:.2} decode_ms={:.2} commands={} rectangles={} encoded_bytes={}",
+            self.timing.received.elapsed().as_secs_f64() * 1_000.0,
+            self.timing.decoded_in.as_secs_f64() * 1_000.0,
+            self.commands,
+            self.rectangles,
+            self.timing.encoded_bytes,
+        );
+    }
+}
+
 impl AppWindow {
     fn new(
         event_loop: &ActiveEventLoop,
@@ -294,14 +344,22 @@ impl AppWindow {
         position: winit::dpi::PhysicalPosition<i32>,
     ) -> Result<Self> {
         let size = (snapshot.width, snapshot.height);
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title(&snapshot.title)
             .with_inner_size(LogicalSize::new(size.0, size.1))
             .with_position(position)
-            .with_resizable(false)
+            .with_resizable(snapshot.resizable)
             .with_decorations(!snapshot.client_decorated)
             .with_accepts_first_mouse(true)
             .with_visible(false);
+        if snapshot.resizable {
+            attributes = attributes
+                .with_min_inner_size(MIN_EDITOR_SIZE)
+                .with_max_inner_size(LogicalSize::new(
+                    subtract_scene::MAX_SURFACE_SIZE,
+                    subtract_scene::MAX_SURFACE_SIZE,
+                ));
+        }
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
@@ -316,7 +374,11 @@ impl AppWindow {
             input: WindowInput::default(),
             title: snapshot.title,
             size,
+            resizable: snapshot.resizable,
+            last_resize_sent: Some(LogicalSize::new(size.0, size.1)),
             content: None,
+            scene: None,
+            scene_presentation: None,
             popups: BTreeMap::new(),
             latency: Latency::default(),
         })
@@ -325,6 +387,10 @@ impl AppWindow {
     fn update(&mut self, snapshot: &RemoteWindow) {
         self.title.clone_from(&snapshot.title);
         self.window.set_title(&self.title);
+        if self.resizable != snapshot.resizable {
+            self.resizable = snapshot.resizable;
+            self.window.set_resizable(self.resizable);
+        }
         let decorated = !snapshot.client_decorated;
         let decorations_changed = self.window.is_decorated() != decorated;
         let restore_position = if decorations_changed {
@@ -335,7 +401,7 @@ impl AppWindow {
             None
         };
         let size = (snapshot.width, snapshot.height);
-        if self.size != size || decorations_changed {
+        if !self.resizable && (self.size != size || decorations_changed) {
             self.size = size;
             let _ = self
                 .window
@@ -346,7 +412,28 @@ impl AppWindow {
         }
     }
 
+    fn forward_resize(&mut self, id: u32, connection: &Connection, size: PhysicalSize<u32>) {
+        if !self.resizable || size.width == 0 || size.height == 0 {
+            return;
+        }
+        let size = size.to_logical::<u32>(self.window.scale_factor());
+        if self.last_resize_sent != Some(size)
+            && connection.send(Input::Resize {
+                id,
+                width: size.width,
+                height: size.height,
+            })
+        {
+            self.last_resize_sent = Some(size);
+        }
+    }
+
     fn apply_frame(&mut self, metal: &Metal, frame: &Frame) -> Result<()> {
+        if !frame.popup {
+            self.scene = None;
+            self.scene_presentation = None;
+            self.size = (frame.width, frame.height);
+        }
         let existing = if frame.popup {
             self.popups.get_mut(&frame.surface)
         } else {
@@ -365,11 +452,37 @@ impl AppWindow {
                 self.content = Some((frame.surface, layer));
             }
         }
-        if !frame.popup && self.window.is_visible() != Some(true) {
+        self.redraw(!frame.popup);
+        Ok(())
+    }
+
+    fn apply_scene(&mut self, metal: &Metal, update: &SceneUpdate, timing: Option<UpdateTiming>) {
+        let scene = &update.scene;
+        self.size = (scene.width, scene.height);
+        self.content = None;
+        if self
+            .scene
+            .as_ref()
+            .is_none_or(|(surface, _)| *surface != update.surface)
+        {
+            self.scene = Some((update.surface, SceneLayer::default()));
+        }
+        if let Some((_, layer)) = &mut self.scene {
+            metal.update_scene(layer, scene);
+            self.scene_presentation = timing.map(|timing| ScenePresentation {
+                timing,
+                commands: scene.commands.len(),
+                rectangles: layer.count(),
+            });
+        }
+        self.redraw(true);
+    }
+
+    fn redraw(&self, show_window: bool) {
+        if show_window && self.window.is_visible() != Some(true) {
             self.window.set_visible(true);
         }
         self.window.request_redraw();
-        Ok(())
     }
 
     fn remove_surface(&mut self, id: u32) {
@@ -379,6 +492,14 @@ impl AppWindow {
             .is_some_and(|(surface, _)| *surface == id)
         {
             self.content = None;
+        }
+        if self
+            .scene
+            .as_ref()
+            .is_some_and(|(surface, _)| *surface == id)
+        {
+            self.scene = None;
+            self.scene_presentation = None;
         }
         self.popups.remove(&id);
         self.window.request_redraw();

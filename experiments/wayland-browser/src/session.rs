@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
+use subtract_scene::Scene;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Window {
@@ -9,6 +10,14 @@ pub(crate) struct Window {
     pub width: i32,
     pub height: i32,
     pub client_decorated: bool,
+    pub resizable: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct SceneFrame {
+    pub id: u32,
+    pub surface: u32,
+    pub scene: Arc<Scene>,
 }
 
 #[derive(Debug, Serialize)]
@@ -39,6 +48,7 @@ pub(crate) struct Tile {
 pub(crate) struct Snapshot {
     pub windows: Vec<Window>,
     pub frames: BTreeMap<u32, Arc<Frame>>,
+    pub scenes: BTreeMap<u32, Arc<SceneFrame>>,
     pub clipboard: Option<Arc<ClipboardText>>,
     pub move_window: Option<Arc<WindowMove>>,
 }
@@ -65,6 +75,12 @@ pub(crate) enum Update<'a> {
         #[serde(flatten)]
         frame: &'a Frame,
         png: &'a str,
+    },
+    Scene {
+        id: u32,
+        surface: u32,
+        #[serde(flatten)]
+        scene: &'a Scene,
     },
     RemoveSurface {
         id: u32,
@@ -96,6 +112,17 @@ pub(crate) enum Input {
     },
     PointerLeave {
         id: u32,
+    },
+    Scroll {
+        id: u32,
+        x: f64,
+        y: f64,
+        delta_y: f64,
+    },
+    Resize {
+        id: u32,
+        width: u32,
+        height: u32,
     },
     Key {
         id: u32,

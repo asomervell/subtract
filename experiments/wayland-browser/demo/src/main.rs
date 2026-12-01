@@ -1,8 +1,12 @@
+mod editor;
+mod editor_surface;
 mod pixels;
 
 use std::error::Error;
 
+use editor_surface::EditorSurface;
 use pixels::{ADD_BUTTON, MENU_BUTTON, POPUP_SIZE, WINDOW_SIZE, WindowKind};
+use subtract_scene::{MAX_SURFACE_SIZE, SCENE_EDITOR_APP_ID};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -34,8 +38,13 @@ enum Action {
     AddFromMenu,
 }
 
+enum App {
+    Sample { kind: WindowKind, count: u32 },
+    Editor(EditorSurface),
+}
+
 struct Demo {
-    kind: WindowKind,
+    app: App,
     compositor: wl_compositor::WlCompositor,
     shm: wl_shm::WlShm,
     shell: xdg_wm_base::XdgWmBase,
@@ -47,16 +56,16 @@ struct Demo {
     pointer_surface: Option<wl_surface::WlSurface>,
     pointer_position: (f64, f64),
     pressed_action: Option<Action>,
-    count: u32,
     running: bool,
     render_error: Option<std::io::Error>,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let kind = match std::env::args().nth(1).as_deref() {
-        Some("notes") => WindowKind::Notes,
-        Some("reference") => WindowKind::Reference,
-        _ => return Err("usage: wayland-demo notes|reference".into()),
+    let sample = match std::env::args().nth(1).as_deref() {
+        Some("notes") => Some(WindowKind::Notes),
+        Some("reference") => Some(WindowKind::Reference),
+        Some("scene-editor") => None,
+        _ => return Err("usage: wayland-demo notes|reference|scene-editor".into()),
     };
     let connection = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<Demo>(&connection)?;
@@ -68,15 +77,25 @@ fn main() -> Result<(), Box<dyn Error>> {
     let surface = compositor.create_surface(&qh, ());
     let shell_surface = shell.get_xdg_surface(&surface, &qh, SurfaceRole::Main);
     let toplevel = shell_surface.get_toplevel(&qh, ());
-    let (width, height) = WINDOW_SIZE;
-    toplevel.set_title(kind.title().into());
-    toplevel.set_app_id(kind.app_id().into());
-    toplevel.set_min_size(width, height);
-    toplevel.set_max_size(width, height);
+    let app = if let Some(kind) = sample {
+        let (width, height) = WINDOW_SIZE;
+        toplevel.set_title(kind.title().into());
+        toplevel.set_app_id(kind.app_id().into());
+        toplevel.set_min_size(width, height);
+        toplevel.set_max_size(width, height);
+        App::Sample { kind, count: 0 }
+    } else {
+        toplevel.set_title("Editor".into());
+        toplevel.set_app_id(SCENE_EDITOR_APP_ID.into());
+        toplevel.set_min_size(editor::MIN_SIZE.0, editor::MIN_SIZE.1);
+        let max_size = MAX_SURFACE_SIZE as i32;
+        toplevel.set_max_size(max_size, max_size);
+        App::Editor(EditorSurface::new(&globals, &qh, &surface)?)
+    };
     surface.commit();
 
     let mut demo = Demo {
-        kind,
+        app,
         compositor,
         shm,
         shell,
@@ -88,7 +107,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         pointer_surface: None,
         pointer_position: (0.0, 0.0),
         pressed_action: None,
-        count: 0,
         running: true,
         render_error: None,
     };
@@ -104,10 +122,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 impl Demo {
     fn redraw(&mut self, role: SurfaceRole, qh: &QueueHandle<Self>) {
         let result = match role {
-            SurfaceRole::Main => {
-                let pixels = pixels::window(self.kind, self.count);
-                pixels.commit(&self.shm, &self.surface, qh)
-            }
+            SurfaceRole::Main => match &mut self.app {
+                App::Sample { kind, count } => {
+                    pixels::window(*kind, *count).commit(&self.shm, &self.surface, qh)
+                }
+                App::Editor(editor) => editor.redraw(&self.shm, &self.surface, qh),
+            },
             SurfaceRole::Menu => match &self.popup {
                 Some(popup) => pixels::popup().commit(&self.shm, &popup.surface, qh),
                 None => return,
@@ -148,6 +168,9 @@ impl Demo {
     }
 
     fn hovered_action(&self) -> Option<Action> {
+        let App::Sample { kind, .. } = self.app else {
+            return None;
+        };
         let surface = self.pointer_surface.as_ref()?;
         if self
             .popup
@@ -160,7 +183,7 @@ impl Demo {
             return None;
         }
         let (x, y) = self.pointer_position;
-        if self.kind == WindowKind::Notes && MENU_BUTTON.contains(x, y) {
+        if kind == WindowKind::Notes && MENU_BUTTON.contains(x, y) {
             Some(Action::ToggleMenu)
         } else if ADD_BUTTON.contains(x, y) {
             Some(Action::Add)
@@ -175,9 +198,19 @@ impl Demo {
             Action::ToggleMenu => self.close_menu(),
             Action::Add | Action::AddFromMenu => {
                 self.close_menu();
-                self.count = self.count.saturating_add(1);
-                self.redraw(SurfaceRole::Main, qh);
+                if let App::Sample { count, .. } = &mut self.app {
+                    *count = count.saturating_add(1);
+                    self.redraw(SurfaceRole::Main, qh);
+                }
             }
+        }
+    }
+
+    fn edit(&mut self, qh: &QueueHandle<Self>, edit: impl FnOnce(&mut editor::Editor) -> bool) {
+        if let App::Editor(editor) = &mut self.app
+            && edit(&mut editor.editor)
+        {
+            self.redraw(SurfaceRole::Main, qh);
         }
     }
 }
@@ -241,9 +274,13 @@ impl Dispatch<xdg_surface::XdgSurface, SurfaceRole> for Demo {
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             surface.ack_configure(serial);
-            let (width, height) = match role {
-                SurfaceRole::Main => WINDOW_SIZE,
-                SurfaceRole::Menu => POPUP_SIZE,
+            let (width, height) = match (role, &mut demo.app) {
+                (SurfaceRole::Main, App::Editor(editor)) => {
+                    editor.configured = true;
+                    editor.editor.size()
+                }
+                (SurfaceRole::Main, App::Sample { .. }) => WINDOW_SIZE,
+                (SurfaceRole::Menu, _) => POPUP_SIZE,
             };
             surface.set_window_geometry(0, 0, width, height);
             demo.redraw(*role, qh);
@@ -260,8 +297,14 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Demo {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Close = event {
-            demo.running = false;
+        match event {
+            xdg_toplevel::Event::Close => demo.running = false,
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                if let App::Editor(editor) = &mut demo.app {
+                    editor.editor.resize(width, height);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -336,7 +379,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Demo {
                 state: WEnum::Value(state),
                 ..
             } => match state {
-                wl_pointer::ButtonState::Pressed => demo.pressed_action = demo.hovered_action(),
+                wl_pointer::ButtonState::Pressed => {
+                    demo.pressed_action = demo.hovered_action();
+                    if demo.pointer_surface.as_ref() == Some(&demo.surface) {
+                        let (x, y) = demo.pointer_position;
+                        demo.edit(qh, |editor| editor.click(x, y));
+                    }
+                }
                 wl_pointer::ButtonState::Released => {
                     if let Some(action) = demo.pressed_action.take()
                         && demo.hovered_action() == Some(action)
@@ -346,6 +395,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Demo {
                 }
                 _ => (),
             },
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } if demo.pointer_surface.as_ref() == Some(&demo.surface) => {
+                demo.edit(qh, |editor| editor.scroll(value));
+            }
             _ => (),
         }
     }
@@ -360,17 +416,30 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Demo {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key {
-            key,
-            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
-            ..
-        } = event
-        {
-            match key {
-                1 => demo.close_menu(),
-                28 | 57 => demo.activate(Action::Add, qh),
-                _ => (),
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } if surface == demo.surface => {
+                demo.edit(qh, |editor| editor.focus(true));
             }
+            wl_keyboard::Event::Leave { surface, .. } if surface == demo.surface => {
+                demo.edit(qh, |editor| editor.focus(false));
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(state),
+                ..
+            } => {
+                let pressed = state == wl_keyboard::KeyState::Pressed;
+                if matches!(demo.app, App::Editor(_)) {
+                    demo.edit(qh, |editor| editor.key(key, pressed));
+                } else if pressed {
+                    match key {
+                        1 => demo.close_menu(),
+                        28 | 57 => demo.activate(Action::Add, qh),
+                        _ => (),
+                    }
+                }
+            }
+            _ => (),
         }
     }
 }

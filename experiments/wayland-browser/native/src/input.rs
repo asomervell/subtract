@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use winit::{
     dpi::{LogicalPosition, PhysicalPosition, PhysicalSize},
-    event::{ElementState, KeyEvent, MouseButton, WindowEvent},
+    event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::Window,
 };
@@ -49,6 +49,14 @@ impl WindowInput {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 return self.button(id, connection, button, state);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if let Some((x, y)) = self.point {
+                    let delta_y = scroll_distance(delta, window.scale_factor());
+                    if delta_y.is_finite() && delta_y != 0.0 {
+                        connection.send(Input::Scroll { id, x, y, delta_y });
+                    }
+                }
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(id, connection, &event),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
@@ -172,6 +180,14 @@ impl WindowInput {
     }
 }
 
+fn scroll_distance(delta: MouseScrollDelta, backing_scale: f64) -> f64 {
+    const POINTS_PER_WHEEL_LINE: f64 = 40.0;
+    match delta {
+        MouseScrollDelta::LineDelta(_, up) => -f64::from(up) * POINTS_PER_WHEEL_LINE,
+        MouseScrollDelta::PixelDelta(position) => -position.y / backing_scale,
+    }
+}
+
 fn move_native_window(window: &Window, anchor: LogicalPosition<f64>, cursor: LogicalPosition<f64>) {
     let Ok(origin) = window.outer_position() else {
         return;
@@ -214,6 +230,21 @@ mod tests {
                 (360, 220)
             ),
             Some((286.0, 40.0)),
+        );
+    }
+
+    #[test]
+    fn normalizes_scroll_to_logical_points_in_the_downward_direction() {
+        assert_eq!(
+            scroll_distance(MouseScrollDelta::LineDelta(0.0, -1.0), 2.0),
+            40.0
+        );
+        assert_eq!(
+            scroll_distance(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 80.0)),
+                2.0
+            ),
+            -40.0
         );
     }
 }

@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
 use smithay::{
-    backend::input::{ButtonState, KeyState},
+    backend::input::{Axis, AxisSource, ButtonState, KeyState},
     input::{
         keyboard::{FilterResult, Keycode},
-        pointer::{ButtonEvent, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     utils::{Logical, Point, SERIAL_COUNTER},
 };
@@ -74,7 +74,34 @@ impl BrowserSeat {
                 }
             }
             Input::Key { id, code, pressed } => self.key(desktop, id, &code, pressed, time),
+            Input::Scroll { id, x, y, delta_y } => {
+                self.scroll(desktop, id, (x, y).into(), delta_y, time)
+            }
+            Input::Resize { id, width, height } => desktop.resize_scene(id, width, height),
             _ => {}
+        }
+    }
+
+    fn scroll(
+        &mut self,
+        desktop: &mut Desktop,
+        id: u32,
+        location: Point<f64, Logical>,
+        delta_y: f64,
+        time: u32,
+    ) {
+        if !delta_y.is_finite() || delta_y == 0.0 || desktop.hit(id, location).is_none() {
+            return;
+        }
+        self.motion(desktop, id, location, time);
+        if let Some(pointer) = desktop.seat.get_pointer() {
+            pointer.axis(
+                desktop,
+                AxisFrame::new(time)
+                    .source(AxisSource::Continuous)
+                    .value(Axis::Vertical, delta_y.clamp(-2048.0, 2048.0)),
+            );
+            pointer.frame(desktop);
         }
     }
 

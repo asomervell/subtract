@@ -112,10 +112,15 @@ body {
   touch-action: none;
 }
 
-.window-content img {
+.window-content img,
+.window-content canvas {
   position: absolute;
   display: block;
   user-select: none;
+}
+
+.window-content canvas {
+  inset: 0 auto auto 0;
 }
 
 .window-content [data-popup="true"] {

@@ -1,6 +1,7 @@
 mod clipboard;
 mod encode;
 mod render;
+mod scene;
 
 pub(crate) use encode::unpremultiply;
 
@@ -47,6 +48,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
+use subtract_scene::MAX_SURFACE_SIZE;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
@@ -69,6 +71,7 @@ pub(crate) struct Desktop {
     popups: BTreeMap<u32, PopupSurface>,
     dirty: HashSet<ObjectId>,
     layout_changed: bool,
+    scene_only: bool,
     next_id: u32,
 }
 
@@ -101,6 +104,7 @@ impl CompositorHandler for Desktop {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        scene::commit(surface);
         let mut root = surface.clone();
         while let Some(parent) = get_parent(&root) {
             root = parent;
@@ -239,7 +243,7 @@ impl Layer {
 }
 
 impl Desktop {
-    fn new(display: &DisplayHandle) -> Result<Self> {
+    fn new(display: &DisplayHandle, scene_only: bool) -> Result<Self> {
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(display, "browser");
         seat.add_keyboard(Default::default(), 200, 25)
@@ -262,6 +266,7 @@ impl Desktop {
         output.create_global::<Self>(display);
         output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
         output.set_preferred(mode);
+        scene::register(display);
 
         Ok(Self {
             compositor: CompositorState::new::<Self>(display),
@@ -278,6 +283,7 @@ impl Desktop {
             popups: BTreeMap::new(),
             dirty: HashSet::new(),
             layout_changed: false,
+            scene_only,
             next_id: 1,
         })
     }
@@ -389,6 +395,22 @@ impl Desktop {
             .map(|top| top.wl_surface().clone())
     }
 
+    pub(crate) fn resize_scene(&self, id: u32, width: u32, height: u32) {
+        if !(320..=MAX_SURFACE_SIZE).contains(&width) || !(200..=MAX_SURFACE_SIZE).contains(&height)
+        {
+            return;
+        }
+        let Some(toplevel) = self.windows.get(&id).filter(|top| top.alive()) else {
+            return;
+        };
+        if scene::current(toplevel.wl_surface()).is_some() {
+            toplevel.with_pending_state(|state| {
+                state.size = Some((width as i32, height as i32).into());
+            });
+            toplevel.send_pending_configure();
+        }
+    }
+
     pub(crate) fn dismiss_popups(&self, id: u32, at: Point<f64, Logical>) {
         let layers = self.layers();
         let inside = layers.iter().any(|layer| {
@@ -455,9 +477,14 @@ pub(crate) fn run(
     let listener = ListeningSocket::bind_absolute(socket.clone()).context("bind Wayland socket")?;
     let mut display = Display::<Desktop>::new().context("initialize Wayland display")?;
     let mut handle = display.handle();
-    let mut desktop = Desktop::new(&handle)?;
+    let scene_only = env_flag("WAYLAND_BROWSER_SCENE_ONLY");
+    let mut desktop = Desktop::new(&handle, scene_only)?;
     let mut renderer = PixmanRenderer::new().context("initialize Pixman renderer")?;
-    let mut apps = launch_demos(runtime.path(), &socket)?;
+    let mut apps = launch_demos(
+        runtime.path(),
+        &socket,
+        scene_only || env_flag("WAYLAND_BROWSER_SCENE"),
+    )?;
     let captures = encode::start(updates)?;
     eprintln!("Wayland socket {}", socket.display());
 
@@ -517,7 +544,15 @@ impl Drop for DemoProcess {
     }
 }
 
-fn launch_demos(runtime: &std::path::Path, socket: &std::path::Path) -> Result<Vec<DemoProcess>> {
+fn env_flag(name: &str) -> bool {
+    env::var_os(name).is_some_and(|value| value == "1")
+}
+
+fn launch_demos(
+    runtime: &std::path::Path,
+    socket: &std::path::Path,
+    launch_editor: bool,
+) -> Result<Vec<DemoProcess>> {
     let program = env::var_os("WAYLAND_BROWSER_DEMO").unwrap_or_else(|| "wayland-demo".into());
     ensure!(
         !program.is_empty(),
@@ -525,6 +560,7 @@ fn launch_demos(runtime: &std::path::Path, socket: &std::path::Path) -> Result<V
     );
     ["notes", "reference"]
         .into_iter()
+        .chain(launch_editor.then_some("scene-editor"))
         .map(|name| {
             let process = Command::new(&program)
                 .arg(name)

@@ -293,6 +293,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "font8x8"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "875488b8711a968268c7cf5d139578713097ca4635a76044e8fe8eedf831d07e"
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -919,6 +925,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "subtract-scene"
+version = "0.1.0"
+dependencies = [
+ "font8x8",
+ "serde",
+ "wayland-backend",
+ "wayland-scanner",
+ "wayland-server",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1215,6 +1232,7 @@ dependencies = [
  "serde",
  "serde_json",
  "smithay",
+ "subtract-scene",
  "tempfile",
  "tokio",
  "tower-http",

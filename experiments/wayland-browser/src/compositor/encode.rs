@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, sync::Arc, thread};
 use anyhow::{Context, Result};
 use tokio::sync::watch;
 
-use crate::session::{ClipboardText, Frame, Snapshot, Tile, Window, WindowMove};
+use crate::session::{ClipboardText, Frame, SceneFrame, Snapshot, Tile, Window, WindowMove};
 
 const TILE_SIDE: usize = 128;
 const RGBA_BYTES: usize = 4;
@@ -12,6 +12,7 @@ const RGBA_BYTES: usize = 4;
 pub(super) struct RawSnapshot {
     pub windows: Vec<Window>,
     pub frames: BTreeMap<u32, Arc<RawFrame>>,
+    pub scenes: BTreeMap<u32, Arc<SceneFrame>>,
     pub clipboard: Option<Arc<ClipboardText>>,
     pub move_window: Option<Arc<WindowMove>>,
 }
@@ -59,6 +60,12 @@ fn update_snapshot(
 ) -> bool {
     let mut changed = published.windows != captured.windows;
     published.windows = captured.windows;
+    changed |= captured.scenes.keys().ne(published.scenes.keys())
+        || captured
+            .scenes
+            .iter()
+            .any(|(id, frame)| !Arc::ptr_eq(frame, &published.scenes[id]));
+    published.scenes = captured.scenes;
     let previous_count = published.frames.len();
     published
         .frames

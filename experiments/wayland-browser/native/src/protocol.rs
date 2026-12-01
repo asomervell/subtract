@@ -2,14 +2,16 @@
 
 use std::io::Cursor;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+use subtract_scene::{MAX_SCENE_BYTES, Scene};
 
 const MAX_SURFACE_SIZE: u32 = 2048;
 const MAX_PNG_BYTES: usize = 20 * 1024 * 1024;
 const MAX_WINDOWS: usize = 128;
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+const SCENE_ENVELOPE_BYTES: usize = 128;
 const REGION_SIZE: u32 = 128;
 const MAX_REGIONS: usize = (MAX_SURFACE_SIZE / REGION_SIZE).pow(2) as usize;
 
@@ -17,6 +19,7 @@ const MAX_REGIONS: usize = (MAX_SURFACE_SIZE / REGION_SIZE).pow(2) as usize;
 pub(crate) enum Update {
     State { windows: Vec<Window> },
     Frame(Frame),
+    Scene(SceneUpdate),
     RemoveSurface { id: u32, surface: u32 },
     ClipboardText { text: String },
     MoveWindow { id: u32 },
@@ -30,6 +33,16 @@ pub(crate) struct Window {
     pub(crate) height: u32,
     #[serde(default)]
     pub(crate) client_decorated: bool,
+    #[serde(default)]
+    pub(crate) resizable: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SceneUpdate {
+    pub(crate) id: u32,
+    pub(crate) surface: u32,
+    #[serde(flatten)]
+    pub(crate) scene: Scene,
 }
 
 #[derive(Debug)]
@@ -73,6 +86,17 @@ pub(crate) enum Input {
     PointerLeave {
         id: u32,
     },
+    Scroll {
+        id: u32,
+        x: f64,
+        y: f64,
+        delta_y: f64,
+    },
+    Resize {
+        id: u32,
+        width: u32,
+        height: u32,
+    },
     Key {
         id: u32,
         code: String,
@@ -85,6 +109,7 @@ pub(crate) enum Input {
 enum WireUpdate {
     State { windows: Vec<Window> },
     Frame(WireFrame),
+    Scene(SceneUpdate),
     RemoveSurface { id: u32, surface: u32 },
     ClipboardText { text: String },
     MoveWindow { id: u32 },
@@ -112,6 +137,17 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
             Ok(Update::State { windows })
         }
         WireUpdate::Frame(frame) => Ok(Update::Frame(decode_legacy_frame(frame)?)),
+        WireUpdate::Scene(update) => {
+            ensure!(
+                message.len() <= MAX_SCENE_BYTES + SCENE_ENVELOPE_BYTES,
+                "remote display list exceeds the size limit"
+            );
+            update
+                .scene
+                .validate()
+                .map_err(|error| anyhow!("validate display list: {error}"))?;
+            Ok(Update::Scene(update))
+        }
         WireUpdate::RemoveSurface { id, surface } => Ok(Update::RemoveSurface { id, surface }),
         WireUpdate::ClipboardText { text } => {
             ensure!(
@@ -435,6 +471,29 @@ mod tests {
             panic!("expected a window snapshot, got {update:?}");
         };
         assert!(!windows[0].client_decorated);
+        assert!(!windows[0].resizable);
+    }
+
+    #[test]
+    fn decodes_text_and_rectangles_as_a_bounded_scene() {
+        let mut message = json!({
+            "type": "scene", "id": 1, "surface": 2, "width": 320, "height": 200,
+            "commands": [
+                { "op": "rect", "x": 0, "y": 0, "width": 320, "height": 200, "color": 0xffffff },
+                { "op": "text", "x": 16, "y": 16, "scale": 2, "color": 0, "text": "A" }
+            ]
+        });
+        let Update::Scene(update) =
+            decode_update(&message.to_string()).expect("decode display list")
+        else {
+            panic!("expected a scene update");
+        };
+        assert_eq!((update.id, update.surface), (1, 2));
+        assert_eq!(update.scene.commands.len(), 2);
+        assert!(update.scene.rectangles().len() > 2);
+
+        message["commands"][1]["scale"] = 0.into();
+        assert!(decode_update(&message.to_string()).is_err());
     }
 
     #[test]

@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use anyhow::{Result, ensure};
 use smithay::{
@@ -22,9 +25,9 @@ use smithay::{
 use super::{
     Desktop, Layer,
     encode::{RawFrame, RawSnapshot},
-    title,
+    scene, title,
 };
-use crate::session::Window;
+use crate::session::{SceneFrame, Window};
 
 pub(super) fn refresh(
     desktop: &mut Desktop,
@@ -36,6 +39,7 @@ pub(super) fn refresh(
     }
     let mut changed = false;
     let mut active = BTreeSet::new();
+    let mut scenes = BTreeMap::new();
     let mut windows = Vec::new();
     for layer in desktop.layers() {
         let Some(bounds) = layer.bounds() else {
@@ -48,6 +52,13 @@ pub(super) fn refresh(
             continue;
         }
         active.insert(layer.id);
+        let scene = if layer.popup {
+            None
+        } else {
+            scene::current(&layer.surface).filter(|scene| {
+                scene.width == bounds.size.w as u32 && scene.height == bounds.size.h as u32
+            })
+        };
         if !layer.popup {
             windows.push(Window {
                 id: layer.window,
@@ -55,7 +66,27 @@ pub(super) fn refresh(
                 width: bounds.size.w,
                 height: bounds.size.h,
                 client_decorated: layer.client_decorated,
+                resizable: scene.is_some(),
             });
+        }
+        if let Some(scene) = scene {
+            let frame = snapshot
+                .scenes
+                .get(&layer.id)
+                .filter(|previous| Arc::ptr_eq(&previous.scene, &scene))
+                .cloned()
+                .unwrap_or_else(|| {
+                    Arc::new(SceneFrame {
+                        id: layer.window,
+                        surface: layer.id,
+                        scene,
+                    })
+                });
+            scenes.insert(layer.id, frame);
+            if desktop.scene_only {
+                changed |= snapshot.frames.remove(&layer.id).is_some();
+                continue;
+            }
         }
         let previous = snapshot.frames.get(&layer.id);
         let dirty = desktop.dirty.contains(&layer.surface.id());
@@ -83,6 +114,11 @@ pub(super) fn refresh(
     let old_count = snapshot.frames.len();
     snapshot.frames.retain(|id, _| active.contains(id));
     changed |= snapshot.frames.len() != old_count;
+    changed |= scenes.keys().ne(snapshot.scenes.keys())
+        || scenes
+            .iter()
+            .any(|(id, frame)| !Arc::ptr_eq(frame, &snapshot.scenes[id]));
+    snapshot.scenes = scenes;
     if snapshot.windows != windows {
         snapshot.windows = windows;
         changed = true;

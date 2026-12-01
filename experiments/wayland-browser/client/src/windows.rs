@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Document, HtmlElement, HtmlImageElement, Storage};
 
-use crate::protocol::{Frame, WindowState};
+use crate::{
+    protocol::{Frame, SceneFrame, WindowState},
+    scene::SceneCanvas,
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub(crate) struct Point {
@@ -19,8 +22,23 @@ pub(crate) struct AppWindow {
     pub(crate) titlebar: HtmlElement,
     pub(crate) content: HtmlElement,
     pub(crate) position: Point,
+    pub(crate) resizable: bool,
     title: HtmlElement,
-    surfaces: BTreeMap<u32, HtmlImageElement>,
+    surfaces: BTreeMap<u32, Surface>,
+}
+
+enum Surface {
+    Image(HtmlImageElement),
+    Canvas(SceneCanvas),
+}
+
+impl Surface {
+    fn element(&self) -> &HtmlElement {
+        match self {
+            Self::Image(image) => image,
+            Self::Canvas(canvas) => &canvas.element,
+        }
+    }
 }
 
 impl AppWindow {
@@ -43,11 +61,12 @@ impl AppWindow {
         element.append_child(&titlebar)?;
         element.append_child(&content)?;
 
-        let window = Self {
+        let mut window = Self {
             element,
             titlebar,
             content,
             position,
+            resizable: state.resizable,
             title,
             surfaces: BTreeMap::new(),
         };
@@ -57,7 +76,8 @@ impl AppWindow {
         Ok(window)
     }
 
-    pub(crate) fn update(&self, state: &WindowState) -> Result<(), JsValue> {
+    pub(crate) fn update(&mut self, state: &WindowState) -> Result<(), JsValue> {
+        self.resizable = state.resizable;
         self.title.set_text_content(Some(&state.title));
         self.content
             .style()
@@ -68,15 +88,14 @@ impl AppWindow {
     }
 
     pub(crate) fn show_frame(&mut self, frame: Frame) -> Result<(), JsValue> {
-        let image = match self.surfaces.entry(frame.surface) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
+        let image = match self.surfaces.get(&frame.surface) {
+            Some(Surface::Image(image)) => image.clone(),
+            _ => {
                 let image = HtmlImageElement::new()?;
                 image.set_alt("");
                 image.set_draggable(false);
-                image.set_attribute("data-surface-id", &frame.surface.to_string())?;
-                self.content.append_child(&image)?;
-                entry.insert(image)
+                self.install_surface(frame.surface, Surface::Image(image.clone()))?;
+                image
             }
         };
 
@@ -94,15 +113,41 @@ impl AppWindow {
         Ok(())
     }
 
+    pub(crate) fn show_scene(&mut self, frame: SceneFrame, scale: f64) -> Result<(), JsValue> {
+        if let Some(Surface::Canvas(canvas)) = self.surfaces.get(&frame.surface) {
+            return canvas.draw(&frame.scene, scale);
+        }
+        let document = self
+            .content
+            .owner_document()
+            .ok_or_else(|| JsValue::from_str("Scene window has no document"))?;
+        let canvas = SceneCanvas::new(&document)?;
+        canvas.element.set_attribute("data-popup", "false")?;
+        canvas.draw(&frame.scene, scale)?;
+        self.install_surface(frame.surface, Surface::Canvas(canvas))
+    }
+
+    fn install_surface(&mut self, id: u32, surface: Surface) -> Result<(), JsValue> {
+        let element = surface.element();
+        element.set_attribute("data-surface-id", &id.to_string())?;
+        if let Some(previous) = self.surfaces.get(&id) {
+            self.content.replace_child(element, previous.element())?;
+        } else {
+            self.content.append_child(element)?;
+        }
+        self.surfaces.insert(id, surface);
+        Ok(())
+    }
+
     pub(crate) fn remove_surface(&mut self, id: u32) {
-        if let Some(image) = self.surfaces.remove(&id) {
-            image.remove();
+        if let Some(surface) = self.surfaces.remove(&id) {
+            surface.element().remove();
         }
     }
 
     pub(crate) fn clear_surfaces(&mut self) {
-        for image in std::mem::take(&mut self.surfaces).into_values() {
-            image.remove();
+        for surface in std::mem::take(&mut self.surfaces).into_values() {
+            surface.element().remove();
         }
     }
 

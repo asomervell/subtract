@@ -107,3 +107,36 @@ timings. The trace pairs a left-click with the next window update submitted
 to Metal, and a right-click with the next popup update. Test with isolated
 clicks on a settled window. The display's refresh adds time after submission.
 Set `SUBTRACT_LEGACY_FRAMES=1` to compare the full-frame protocol.
+
+## Draw an app on the client
+
+The optional Scene Editor runs its document, input, and layout in the Linux
+container. It submits rectangles and fixed-cell ASCII glyph runs through a
+Wayland extension. The native client draws those commands on Metal. Rust/WASM
+draws the same commands into a browser canvas at the display's pixel scale.
+Notes and Reference keep their existing pixel surfaces in the same session.
+
+```sh
+docker run --rm --init --name subtract-scene \
+  -e WAYLAND_BROWSER_SCENE_ONLY=1 -p 127.0.0.1:8790:8080 subtract-wayland-browser
+open 'experiments/wayland-browser/native/target/Subtract Workspace.app' \
+  --args --endpoint http://127.0.0.1:8790
+```
+
+Click the editor to type, scroll with the wheel or trackpad, or resize its
+native window. Reconnecting to the same container restores the running
+document in either client. Open <http://127.0.0.1:8790/> for the browser.
+
+`WAYLAND_BROWSER_SCENE_ONLY=1` gives the editor a blank Wayland backing and
+skips rendering and encoding its pixels on Linux. For a comparison using the
+same document and drawing commands, start the container with
+`WAYLAND_BROWSER_SCENE=1` instead. Then set `SUBTRACT_LEGACY_SCENES=1` on the
+native client to request its PNG rendering. The experiment adds a drawing
+path for applications that submit these commands. The Wayland image path
+continues to handle ordinary Qt, GTK, and Electron app buffers.
+
+Run the browser editor smoke with
+`SUBTRACT_SCENE_URL=http://127.0.0.1:8790 npm test -- scene.spec.mjs` from
+`experiments/wayland-browser/tests`. It checks HiDPI output, typing, scrolling,
+reconnect, a resize that spans multiple Wayland requests, and the absence of
+pixel frames for the editor.

@@ -29,7 +29,7 @@ pub(crate) fn connect(desktop: &Rc<RefCell<Desktop>>) -> Result<(), JsValue> {
     } else {
         "ws"
     };
-    let socket = WebSocket::new(&format!("{scheme}://{}/session", location.host()?))?;
+    let socket = WebSocket::new(&format!("{scheme}://{}/session?scenes=1", location.host()?))?;
     let on_message = Rc::downgrade(desktop);
     let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
         let Some(desktop) = on_message.upgrade() else {

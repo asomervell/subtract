@@ -7,6 +7,7 @@ use wgpu::{CurrentSurfaceTexture, util::DeviceExt};
 use winit::window::Window;
 
 use crate::protocol::{Frame, Region};
+use crate::scene::{self, SceneLayer};
 
 pub(crate) struct Metal {
     instance: wgpu::Instance,
@@ -14,6 +15,7 @@ pub(crate) struct Metal {
     device: wgpu::Device,
     queue: wgpu::Queue,
     shader: wgpu::ShaderModule,
+    scene_shader: wgpu::ShaderModule,
     layer_layout: wgpu::BindGroupLayout,
     viewport_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -32,6 +34,7 @@ pub(crate) struct WindowSurface {
     configuration: wgpu::SurfaceConfiguration,
     configured: bool,
     pipeline: wgpu::RenderPipeline,
+    scene_pipeline: wgpu::RenderPipeline,
     viewport: wgpu::Buffer,
     viewport_group: wgpu::BindGroup,
 }
@@ -61,6 +64,10 @@ impl Metal {
             label: Some("Wayland surface shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("metal.wgsl").into()),
         });
+        let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Display-list rectangle shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+        });
         let layer_layout = layer_layout(&device);
         let viewport_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Wayland window logical extent"),
@@ -78,6 +85,7 @@ impl Metal {
             device,
             queue,
             shader,
+            scene_shader,
             layer_layout,
             viewport_layout,
             sampler,
@@ -112,15 +120,26 @@ impl Metal {
             }],
         });
         let pipeline = self.pipeline(configuration.format);
+        let scene_pipeline = scene::pipeline(
+            &self.device,
+            &self.scene_shader,
+            &self.viewport_layout,
+            configuration.format,
+        );
         Ok(WindowSurface {
             window,
             surface,
             configuration,
             configured: false,
             pipeline,
+            scene_pipeline,
             viewport,
             viewport_group,
         })
+    }
+
+    pub(crate) fn update_scene(&self, layer: &mut SceneLayer, scene: &subtract_scene::Scene) {
+        layer.update(&self.device, &self.queue, scene);
     }
 
     pub(crate) fn layer(&self, frame: &Frame) -> Result<Layer> {
@@ -285,6 +304,7 @@ impl WindowSurface {
         &mut self,
         metal: &Metal,
         content_size: (u32, u32),
+        scene: Option<&SceneLayer>,
         layers: impl Iterator<Item = &'a Layer>,
     ) -> Result<bool> {
         let size = self.window.inner_size();
@@ -324,7 +344,7 @@ impl WindowSurface {
                 .map(f32::to_ne_bytes)
                 .as_flattened(),
         );
-        self.present(metal, frame, layers);
+        self.present(metal, frame, scene, layers);
         Ok(true)
     }
 
@@ -344,6 +364,7 @@ impl WindowSurface {
         &self,
         metal: &Metal,
         frame: wgpu::SurfaceTexture,
+        scene: Option<&SceneLayer>,
         layers: impl Iterator<Item = &'a Layer>,
     ) {
         let view = frame
@@ -373,6 +394,9 @@ impl WindowSurface {
                 })],
                 ..Default::default()
             });
+            if let Some(scene) = scene {
+                scene.draw(&mut pass, &self.scene_pipeline, &self.viewport_group);
+            }
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(1, &self.viewport_group, &[]);
             for layer in layers {
@@ -421,5 +445,139 @@ fn vertex_uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
             min_binding_size: None,
         },
         count: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use subtract_scene::{Command, Scene};
+
+    use super::*;
+
+    #[test]
+    fn rasterizes_ordered_display_list_rectangles_into_a_metal_texture() {
+        let metal = Metal::new().expect("initialize the Metal renderer");
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let pipeline = scene::pipeline(
+            &metal.device,
+            &metal.scene_shader,
+            &metal.viewport_layout,
+            format,
+        );
+        let viewport = metal
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: [4.0_f32, 3.0].map(f32::to_ne_bytes).as_flattened(),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let viewport = metal.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &metal.viewport_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: viewport.as_entire_binding(),
+            }],
+        });
+        let mut layer = SceneLayer::default();
+        metal.update_scene(
+            &mut layer,
+            &Scene {
+                width: 4,
+                height: 3,
+                commands: vec![
+                    Command::Rect {
+                        x: 0,
+                        y: 0,
+                        width: 4,
+                        height: 3,
+                        color: 0x0010_2030,
+                    },
+                    Command::Rect {
+                        x: 2,
+                        y: 1,
+                        width: 1,
+                        height: 1,
+                        color: 0x0034_9bd5,
+                    },
+                ],
+            },
+        );
+        let size = wgpu::Extent3d {
+            width: 4,
+            height: 3,
+            depth_or_array_layers: 1,
+        };
+        let texture = metal.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let row_stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = metal.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(size.height * row_stride),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = metal.device.create_command_encoder(&Default::default());
+        {
+            let view = texture.create_view(&Default::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            layer.draw(&mut pass, &pipeline, &viewport);
+        }
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_stride),
+                    rows_per_image: Some(size.height),
+                },
+            },
+            size,
+        );
+        let submitted = metal.queue.submit([encoder.finish()]);
+        let pixels = readback.slice(..);
+        let (tx, rx) = mpsc::channel();
+        pixels.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        metal
+            .device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submitted),
+                timeout: Some(Duration::from_secs(5)),
+            })
+            .expect("finish Metal rendering and readback");
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("receive readback status")
+            .expect("map texture readback");
+        let pixels = pixels.get_mapped_range().expect("read GPU-rendered pixels");
+        let foreground = row_stride as usize + 2 * 4;
+        assert_eq!(&pixels[..4], &[0x10, 0x20, 0x30, 255]);
+        assert_eq!(
+            &pixels[foreground..foreground + 4],
+            &[0x34, 0x9b, 0xd5, 255]
+        );
     }
 }

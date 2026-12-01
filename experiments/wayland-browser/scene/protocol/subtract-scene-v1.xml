@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="subtract_scene_v1">
+  <interface name="subtract_scene_manager_v1" version="1">
+    <description summary="attach a scene to a toplevel surface">
+      The scene is an optional content representation for receivers that can draw it.
+      The wl_surface still controls mapping, focus, and size.
+    </description>
+    <enum name="error">
+      <entry name="invalid_surface" value="0" summary="the surface is not a toplevel"/>
+      <entry name="already_attached" value="1" summary="the surface already owns a scene object"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="get_scene">
+      <arg name="id" type="new_id" interface="subtract_scene_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="subtract_scene_v1" version="1">
+    <description summary="replace the scene for an existing toplevel">
+      Submit a complete display list before committing the wl_surface. Append
+      optional chunks before the final submit. The scene becomes current with
+      the next wl_surface.commit, and remains current until replaced or the
+      scene object is destroyed. A commit discards any unfinished chunks.
+    </description>
+    <enum name="error">
+      <entry name="invalid_scene" value="0" summary="the scene exceeds its limits or is malformed"/>
+    </enum>
+    <request name="destroy" type="destructor"/>
+    <request name="submit">
+      <arg name="scene" type="string" summary="final UTF-8 JSON display list chunk"/>
+    </request>
+    <request name="append">
+      <arg name="chunk" type="string" summary="nonfinal UTF-8 JSON display list chunk"/>
+    </request>
+  </interface>
+</protocol>

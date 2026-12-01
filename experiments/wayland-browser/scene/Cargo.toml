@@ -1,0 +1,18 @@
+[package]
+name = "subtract-scene"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+wayland-client = ["dep:wayland-backend", "dep:wayland-client", "dep:wayland-scanner"]
+wayland-server = ["dep:wayland-backend", "dep:wayland-server", "dep:wayland-scanner"]
+
+[dependencies]
+font8x8 = "0.3"
+serde = { version = "1", features = ["derive"] }
+wayland-backend = { version = "0.3", optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-scanner = { version = "0.31", optional = true }
+wayland-server = { version = "0.31", optional = true }

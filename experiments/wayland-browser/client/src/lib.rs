@@ -2,6 +2,7 @@
 
 mod input;
 mod protocol;
+mod scene;
 mod session;
 mod windows;
 
@@ -40,6 +41,12 @@ impl Desktop {
                 }
                 Ok(())
             }
+            Update::Scene(frame) => {
+                if let Some(window) = self.windows.get_mut(&frame.id) {
+                    window.show_scene(frame, self.browser.device_pixel_ratio())?;
+                }
+                Ok(())
+            }
             Update::RemoveSurface { id, surface } => {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.remove_surface(surface);
@@ -65,7 +72,7 @@ impl Desktop {
         });
 
         for (index, state) in windows.iter().enumerate() {
-            if let Some(window) = self.windows.get(&state.id) {
+            if let Some(window) = self.windows.get_mut(&state.id) {
                 window.update(state)?;
                 continue;
             }

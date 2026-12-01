@@ -6,6 +6,7 @@ mod latency;
 mod layout;
 mod metal;
 mod protocol;
+mod scene;
 mod session;
 mod workspace;
 

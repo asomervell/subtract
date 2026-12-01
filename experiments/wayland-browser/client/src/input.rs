@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
-use web_sys::{Event, EventTarget, KeyboardEvent, PointerEvent};
+use web_sys::{Event, EventTarget, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent};
 
 use crate::{
     Desktop,
@@ -183,6 +183,35 @@ impl Desktop {
         Ok(())
     }
 
+    fn wheel(&mut self, event: &WheelEvent) -> Result<(), JsValue> {
+        if event.ctrl_key() || closest(event, ".window-content").is_none() {
+            return Ok(());
+        }
+        let Some(id) = event_window(event) else {
+            return Ok(());
+        };
+        let Some(window) = self.windows.get(&id).filter(|window| window.resizable) else {
+            return Ok(());
+        };
+        let scale = match event.delta_mode() {
+            WheelEvent::DOM_DELTA_LINE => 16.0,
+            WheelEvent::DOM_DELTA_PAGE => f64::from(window.content.client_height()),
+            _ => 1.0,
+        };
+        let delta_y = scale * event.delta_y();
+        if !delta_y.is_finite() || delta_y == 0.0 {
+            return Ok(());
+        }
+        let point = relative_point(&window.content, event);
+        event.prevent_default();
+        self.send(&Input::Scroll {
+            id,
+            x: point.x,
+            y: point.y,
+            delta_y,
+        })
+    }
+
     fn key_up(&mut self, event: &KeyboardEvent) -> Result<(), JsValue> {
         let code = event.code();
         if let Some(id) = self.interaction.keys.remove(&code) {
@@ -250,7 +279,7 @@ fn cursor(event: &PointerEvent) -> Point {
     }
 }
 
-fn relative_point(element: &web_sys::HtmlElement, event: &PointerEvent) -> Point {
+fn relative_point(element: &web_sys::HtmlElement, event: &MouseEvent) -> Point {
     let rect = element.get_bounding_client_rect();
     Point {
         x: (f64::from(event.client_x()) - rect.left()).floor() as i32,
@@ -296,6 +325,12 @@ pub(crate) fn bind(desktop: &Rc<RefCell<Desktop>>) -> Result<(), JsValue> {
     bind_event(desktop, "pointercancel", Desktop::pointer_end)?;
     bind_event(desktop, "keydown", Desktop::key_down)?;
     bind_event(desktop, "keyup", Desktop::key_up)?;
+
+    let root: EventTarget = desktop.borrow().root.clone().into();
+    let wheel = Rc::clone(desktop);
+    listen(&root, "wheel", move |event: WheelEvent| {
+        report_error(wheel.borrow_mut().wheel(&event));
+    })?;
 
     let document: EventTarget = desktop.borrow().document.clone().into();
     listen(&document, "contextmenu", |event: Event| {

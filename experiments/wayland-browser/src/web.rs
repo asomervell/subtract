@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Arc,
@@ -9,7 +10,7 @@ use std::{
 use axum::{
     Router,
     extract::{
-        State, WebSocketUpgrade,
+        Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header, uri::Authority},
@@ -18,6 +19,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
+use serde::Deserialize;
 use tokio::sync::{mpsc, watch};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
@@ -34,6 +36,17 @@ struct WebState {
     snapshot: watch::Receiver<Snapshot>,
     input: mpsc::Sender<Control>,
     next_client: Arc<AtomicU64>,
+}
+
+#[derive(Clone, Copy)]
+struct Rendering {
+    regions: bool,
+    scenes: bool,
+}
+
+#[derive(Deserialize)]
+struct Capabilities {
+    scenes: Option<u8>,
 }
 
 pub(crate) fn routes(
@@ -57,6 +70,7 @@ pub(crate) fn routes(
 
 async fn upgrade(
     State(state): State<WebState>,
+    Query(capabilities): Query<Capabilities>,
     headers: HeaderMap,
     request: WebSocketUpgrade,
 ) -> Response {
@@ -66,14 +80,21 @@ async fn upgrade(
     let native = headers
         .get("x-subtract-native")
         .is_some_and(|value| value == "1");
-    let regions = native
-        && headers
-            .get("x-subtract-regions")
-            .is_some_and(|value| value == "1");
+    let rendering = Rendering {
+        regions: native
+            && headers
+                .get("x-subtract-regions")
+                .is_some_and(|value| value == "1"),
+        scenes: capabilities.scenes == Some(1)
+            || (native
+                && headers
+                    .get("x-subtract-scenes")
+                    .is_some_and(|value| value == "1")),
+    };
     request
         .max_message_size(4096)
         .max_frame_size(4096)
-        .on_upgrade(move |socket| session(socket, state, native, regions))
+        .on_upgrade(move |socket| session(socket, state, native, rendering))
 }
 
 fn same_origin(headers: &HeaderMap) -> bool {
@@ -95,7 +116,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
     })
 }
 
-async fn session(socket: WebSocket, state: WebState, native: bool, regions: bool) {
+async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Rendering) {
     let id = state.next_client.fetch_add(1, Ordering::Relaxed);
     if state
         .input
@@ -107,7 +128,7 @@ async fn session(socket: WebSocket, state: WebState, native: bool, regions: bool
     }
     let (output, mut incoming) = socket.split();
     tokio::select! {
-        _ = transmit(output, state.snapshot, id, regions) => {},
+        _ = transmit(output, state.snapshot, id, rendering) => {},
         _ = async {
             while let Some(Ok(message)) = incoming.next().await {
                 match message {
@@ -130,14 +151,14 @@ async fn transmit(
     mut socket: Output,
     mut snapshots: watch::Receiver<Snapshot>,
     id: u64,
-    regions: bool,
+    rendering: Rendering,
 ) -> anyhow::Result<()> {
     let mut previous = snapshots.borrow_and_update().clone();
-    send_changes(&mut socket, id, None, &previous, regions).await?;
+    send_changes(&mut socket, id, None, &previous, rendering).await?;
     loop {
         snapshots.changed().await?;
         let next = snapshots.borrow_and_update().clone();
-        send_changes(&mut socket, id, Some(&previous), &next, regions).await?;
+        send_changes(&mut socket, id, Some(&previous), &next, rendering).await?;
         previous = next;
     }
 }
@@ -147,7 +168,7 @@ async fn send_changes(
     id: u64,
     previous: Option<&Snapshot>,
     next: &Snapshot,
-    regions: bool,
+    rendering: Rendering,
 ) -> anyhow::Result<()> {
     if previous.is_none_or(|old| old.windows != next.windows) {
         send(
@@ -183,13 +204,20 @@ async fn send_changes(
         {
             send(socket, Update::MoveWindow { id: movement.id }).await?;
         }
-        for (surface, frame) in &old.frames {
-            if !next.frames.contains_key(surface) {
+        for (surface, id) in removed_surfaces(old, next, rendering) {
+            send(socket, Update::RemoveSurface { id, surface }).await?;
+        }
+    }
+    if rendering.scenes {
+        for (surface, frame) in &next.scenes {
+            let old_scene = previous.and_then(|old| old.scenes.get(surface));
+            if old_scene.is_none_or(|old| !Arc::ptr_eq(old, frame)) {
                 send(
                     socket,
-                    Update::RemoveSurface {
+                    Update::Scene {
                         id: frame.id,
-                        surface: *surface,
+                        surface: frame.surface,
+                        scene: &frame.scene,
                     },
                 )
                 .await?;
@@ -197,12 +225,22 @@ async fn send_changes(
         }
     }
     for (surface, frame) in &next.frames {
-        let old = previous.and_then(|old| old.frames.get(surface));
-        if old.is_some_and(|old| Arc::ptr_eq(old, frame)) {
+        if rendering.scenes && next.scenes.contains_key(surface) {
             continue;
         }
-        if regions {
-            let bytes = regions::encode(frame, old.map(Arc::as_ref));
+        let used_scene =
+            rendering.scenes && previous.is_some_and(|old| old.scenes.contains_key(surface));
+        let old = previous.and_then(|old| old.frames.get(surface));
+        if !used_scene && old.is_some_and(|old| Arc::ptr_eq(old, frame)) {
+            continue;
+        }
+        if rendering.regions {
+            let base = if used_scene {
+                None
+            } else {
+                old.map(Arc::as_ref)
+            };
+            let bytes = regions::encode(frame, base);
             socket.send(Message::Binary(bytes.into())).await?;
         } else {
             let frame = frame.clone();
@@ -211,6 +249,25 @@ async fn send_changes(
         }
     }
     Ok(())
+}
+
+fn removed_surfaces(old: &Snapshot, next: &Snapshot, rendering: Rendering) -> BTreeMap<u32, u32> {
+    let mut removed = BTreeMap::new();
+    for (&surface, frame) in &old.frames {
+        if !next.frames.contains_key(&surface)
+            && (!rendering.scenes || !next.scenes.contains_key(&surface))
+        {
+            removed.insert(surface, frame.id);
+        }
+    }
+    if rendering.scenes {
+        for (&surface, frame) in &old.scenes {
+            if !next.scenes.contains_key(&surface) && !next.frames.contains_key(&surface) {
+                removed.insert(surface, frame.id);
+            }
+        }
+    }
+    removed
 }
 
 fn legacy_frame(frame: &Frame) -> anyhow::Result<Message> {
