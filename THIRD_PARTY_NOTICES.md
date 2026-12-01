@@ -18,6 +18,8 @@ Apache-licensed.
 | WayVNC 0.10.2 | ISC | [Source](https://github.com/any1/wayvnc/tree/v0.10.2), [copyright and license](LICENSES/WayVNC-ISC.txt). Built into the optional private VNC runtime. |
 | NeatVNC 1.0.4 | ISC | [Source](https://github.com/any1/neatvnc/tree/v1.0.4), [copyright and license](LICENSES/NeatVNC-ISC.txt). Modified by `patches/neatvnc-async-resize.patch`; preserve the upstream notice with modified copies. |
 | AML 1.0.0 | ISC | [Source](https://github.com/any1/aml/tree/v1.0.0), [copyright and license](LICENSES/AML-ISC.txt). Built into the optional private VNC runtime. |
+| Smithay 0.7.0 | MIT | [Source and license](https://github.com/Smithay/smithay/tree/v0.7.0). The Wayland browser prototype uses its compositor library with the Pixman renderer. |
+| font8x8 0.3.1 | MIT | [Source and license](https://docs.rs/crate/font8x8/0.3.1/source/LICENSE). The Wayland demo apps draw text with its bitmap glyphs. |
 
 These entries describe the directly integrated components, not an exhaustive
 license inventory of every transitive Rust dependency or Ubuntu package.
