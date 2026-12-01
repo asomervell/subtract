@@ -23,9 +23,9 @@ use smithay::{
 };
 
 use super::{
-    Desktop, Layer,
+    Desktop, Layer, chrome,
     encode::{RawFrame, RawSnapshot},
-    scene, window_identity,
+    scene, window_identity, with_app_id,
 };
 use crate::session::{SceneFrame, Window};
 
@@ -103,7 +103,7 @@ pub(super) fn refresh(
                     ..old.as_ref().clone()
                 })
             }
-            _ => paint(renderer, &layer, bounds),
+            _ => paint(renderer, &layer, bounds, &desktop.chrome),
         };
         match capture {
             Ok(frame) => {
@@ -134,6 +134,7 @@ fn paint(
     renderer: &mut PixmanRenderer,
     layer: &Layer,
     bounds: Rectangle<i32, Logical>,
+    chrome: &chrome::Chrome,
 ) -> Result<RawFrame> {
     let (width, height) = (bounds.size.w, bounds.size.h);
     ensure!(
@@ -166,6 +167,14 @@ fn paint(
         Rectangle::from_size((width, height).into()),
         format,
     )?;
+    let mut pixels = renderer.map_texture(&mapping)?.to_vec();
+    if !layer.popup {
+        with_app_id(&layer.surface, |app_id| {
+            for region in chrome.regions(app_id, bounds.size) {
+                chrome::paint_background(&mut pixels, width as usize * 4, region);
+            }
+        });
+    }
     Ok(RawFrame {
         id: layer.window,
         surface: layer.id,
@@ -174,7 +183,7 @@ fn paint(
         width,
         height,
         popup: layer.popup,
-        pixels: Arc::new(renderer.map_texture(&mapping)?.to_vec()),
+        pixels: Arc::new(pixels),
     })
 }
 

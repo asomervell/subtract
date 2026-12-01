@@ -1,3 +1,4 @@
+mod chrome;
 mod clipboard;
 mod encode;
 mod render;
@@ -75,6 +76,7 @@ pub(crate) struct Desktop {
     layout_changed: bool,
     scene_only: bool,
     server_decorations: bool,
+    chrome: chrome::Chrome,
     next_id: u32,
 }
 
@@ -184,8 +186,9 @@ impl XdgShellHandler for Desktop {
         self.layout_changed = true;
     }
 
-    fn app_id_changed(&mut self, _: ToplevelSurface) {
+    fn app_id_changed(&mut self, toplevel: ToplevelSurface) {
         self.layout_changed = true;
+        self.dirty.insert(toplevel.wl_surface().id());
     }
 
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
@@ -298,6 +301,7 @@ impl Desktop {
             scene_only,
             server_decorations: env::var_os("SUBTRACT_SERVER_DECORATIONS")
                 .is_some_and(|value| value == "1"),
+            chrome: chrome::Chrome::load()?,
             next_id: 1,
         })
     }
@@ -400,7 +404,16 @@ impl Desktop {
             .rev()
             .filter(|layer| layer.window == id)
             .find_map(|layer| {
-                if !layer.bounds()?.contains(at.to_i32_floor()) {
+                let bounds = layer.bounds()?;
+                let pixel = at.to_i32_floor();
+                if !bounds.contains(pixel)
+                    || (!layer.popup
+                        && with_app_id(&layer.surface, |app_id| {
+                            self.chrome
+                                .regions(app_id, bounds.size)
+                                .any(|region| region.contains(pixel - bounds.loc))
+                        }))
+                {
                     return None;
                 }
                 under_from_surface_tree(&layer.surface, at, layer.origin, WindowSurfaceType::ALL)
@@ -514,6 +527,16 @@ fn window_identity(surface: &WlSurface) -> (String, Option<String>) {
             .and_then(|data| data.app_id.clone())
             .filter(|id| !id.is_empty() && id.len() <= 256);
         (title, app_id)
+    })
+}
+
+fn with_app_id<R>(surface: &WlSurface, read: impl FnOnce(Option<&str>) -> R) -> R {
+    with_states(surface, |states| {
+        let data = states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .and_then(|data| data.lock().ok());
+        read(data.as_ref().and_then(|data| data.app_id.as_deref()))
     })
 }
 

@@ -118,7 +118,6 @@ impl Workspace {
     fn start(&mut self) -> Result<()> {
         #[cfg(target_os = "macos")]
         {
-            crate::dock::install()?;
             self.dock = Some(Dock::new(self.proxy.clone())?);
         }
         self.renderer = Some(Renderer::new().context("initialize the GPU renderer")?);
@@ -304,20 +303,21 @@ impl Workspace {
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(connection) = &self.connection {
-                    window.input.blur(id, connection);
                     if self.native_close
                         && !self.awaiting_state
                         && connection.send(Input::CloseWindow { id })
                     {
-                        // Keep the native window until the Wayland app completes its close.
+                        // Save prompts stay in this window and keep the current keyboard
+                        // and pointer focus until the Wayland app completes its close.
                         return Ok(());
                     }
+                    window.input.blur(id, connection);
                 }
                 self.layout.remember(id, &window.window);
                 self.windows.remove(&id);
                 self.closed.insert(id);
                 self.update_window_switcher();
-                if self.windows.is_empty() {
+                if cfg!(target_os = "linux") && self.windows.is_empty() {
                     event_loop.exit();
                 }
             }
@@ -417,6 +417,18 @@ impl ApplicationHandler<Event> for Workspace {
             Event::ActivateWindow(id) => {
                 if let Some(window) = self.windows.get(&id).filter(|window| window.revealed) {
                     window.menu_entry.activate();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Event::CloseFocusedWindow => {
+                if let Some((&id, _)) = self
+                    .windows
+                    .iter()
+                    .find(|(_, window)| window.window.has_focus())
+                    && let Err(error) =
+                        self.window_event(event_loop, id, WindowEvent::CloseRequested)
+                {
+                    self.stop_with(event_loop, error);
                 }
             }
         }

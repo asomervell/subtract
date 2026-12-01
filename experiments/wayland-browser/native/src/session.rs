@@ -52,6 +52,8 @@ pub(crate) enum Event {
     Disconnected(String),
     #[cfg(target_os = "macos")]
     ActivateWindow(u32),
+    #[cfg(target_os = "macos")]
+    CloseFocusedWindow,
 }
 
 #[derive(Debug)]

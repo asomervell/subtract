@@ -4,9 +4,9 @@ use anyhow::{Context, Result};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, sel};
 use objc2_app_kit::{
     NSAccessibility, NSApplication, NSBackingStoreType, NSButton, NSCellImagePosition, NSColor,
-    NSImage, NSPanel, NSScreen, NSScrollView, NSScrollerStyle, NSView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSImage, NSMenuItem, NSPanel, NSScreen, NSScrollView, NSScrollerStyle, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString, ns_string};
 use winit::event_loop::EventLoopProxy;
@@ -42,7 +42,7 @@ struct DockButton {
 }
 
 declare_class!(
-    struct DockTarget;
+    pub(super) struct DockTarget;
 
     // SAFETY: NSObject has no additional invariants, and AppKit dispatches target actions
     // on the main thread.
@@ -56,7 +56,7 @@ declare_class!(
         type Ivars = EventLoopProxy<Event>;
     }
 
-    // SAFETY: Only NSButton instances created in DockButton::new use this selector.
+    // SAFETY: The Dock buttons and application menu specify the matching selector and sender.
     unsafe impl DockTarget {
         #[method(subtractActivateWindow:)]
         fn activate(&self, sender: &NSButton) {
@@ -65,6 +65,11 @@ declare_class!(
             if let Ok(id) = u32::try_from(id) {
                 let _ = self.ivars().send_event(Event::ActivateWindow(id));
             }
+        }
+
+        #[method(subtractCloseFocusedWindow:)]
+        fn close_focused_window(&self, _sender: &NSMenuItem) {
+            let _ = self.ivars().send_event(Event::CloseFocusedWindow);
         }
     }
 );
@@ -76,7 +81,7 @@ impl Dock {
         let target = main.alloc::<DockTarget>().set_ivars(proxy);
         // SAFETY: All objects are initialized and configured on the AppKit thread.
         let (panel, effect, scroll, document, target) = unsafe {
-            let target = msg_send_id![super(target), init];
+            let target: Retained<DockTarget> = msg_send_id![super(target), init];
             let panel = make_panel(main, bounds);
             let effect = NSVisualEffectView::initWithFrame(main.alloc(), bounds);
             effect.setMaterial(NSVisualEffectMaterial::Popover);
@@ -98,6 +103,7 @@ impl Dock {
             layer.setCornerRadius(DOCK_HEIGHT / 2.0);
             layer.setMasksToBounds(true);
         }
+        super::install(&target)?;
         Ok(Self {
             panel,
             scroll,

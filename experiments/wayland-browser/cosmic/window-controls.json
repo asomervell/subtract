@@ -1,0 +1,7 @@
+{
+  "grok-bot": [
+    { "right": 88, "top": 12, "width": 36, "height": 28 },
+    { "right": 50, "top": 12, "width": 36, "height": 28 },
+    { "right": 12, "top": 12, "width": 36, "height": 28 }
+  ]
+}

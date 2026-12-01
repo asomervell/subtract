@@ -64,6 +64,8 @@ COPY --from=native-bridge /usr/local/bin/subtract-appearance /usr/local/bin/
 COPY experiments/wayland-browser/cosmic/appearance-proxy.conf /etc/subtract/appearance-proxy.conf
 COPY experiments/wayland-browser/cosmic/cosmic-portals.conf /etc/xdg/xdg-desktop-portal/cosmic-portals.conf
 COPY experiments/wayland-browser/cosmic/com.subtractos.OhMyPi.desktop /usr/share/applications/
+# The app bundle above pins the Grok build whose non-client controls were measured.
+COPY experiments/wayland-browser/cosmic/window-controls.json /app/web/workspace-assets/window-controls.json
 COPY --chmod=755 experiments/wayland-browser/cosmic/session.sh /usr/local/bin/subtract-cosmic-session
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-components.sh /usr/local/bin/subtract-cosmic-components
 COPY --chmod=755 experiments/wayland-browser/cosmic/health.sh /usr/local/bin/subtract-cosmic-health

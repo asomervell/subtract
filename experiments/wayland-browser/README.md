@@ -219,6 +219,18 @@ apply that setting to their content, and the Linux Settings portal supplies it
 to Electron apps such as Grok Bot. Each client draws its own frosted dock with
 app icons and provides left-side window controls.
 
+In the native Mac client, Command–Q requests that the active remote window
+close, with any save confirmation handled by the Linux app. Option–Command–Q
+quits the Mac client and leaves the Linux session running. Use the red button
+to close a remote window from the browser.
+
+Seamless sessions ask cooperating Wayland and GTK apps to leave window
+controls to the shell. The pinned Grok build retains three app-drawn controls
+under server-side decoration. A shared policy covers those measured regions
+and blocks their clicks. Menus use separate Wayland popup surfaces and remain
+interactive. Additional apps with custom controls need their own verified
+policy regions.
+
 Grok Bot starts at its official welcome screen. Oh My Pi runs in a Wayland
 terminal and opens its interactive interface without model credentials. For
 example, to start the apps for the native client,

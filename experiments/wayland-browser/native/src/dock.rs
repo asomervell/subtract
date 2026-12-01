@@ -4,27 +4,30 @@ mod panel;
 
 pub(crate) use panel::{Dock, DockWindow};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use objc2::{rc::Retained, sel};
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView, NSWindow, NSWindowTitleVisibility};
+use objc2_app_kit::{
+    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSView, NSWindow,
+    NSWindowTitleVisibility,
+};
 use objc2_foundation::{MainThreadMarker, ns_string};
 use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
 
-pub(crate) fn install() -> Result<()> {
+fn install(target: &panel::DockTarget) -> Result<()> {
     let main = MainThreadMarker::new().context("install the Window menu on the AppKit thread")?;
     let application = NSApplication::sharedApplication(main);
+    // SAFETY: We retain the installed menu on AppKit's main thread.
+    let menu_bar = unsafe { application.mainMenu() }.context("find the application menu bar")?;
+    configure_quit_items(&menu_bar, target, main)?;
     // SAFETY: This runs on AppKit's main thread after winit installs its main menu.
     // AppKit owns the menu hierarchy and dispatches these standard responder actions.
     unsafe {
         if application.windowsMenu().is_some() {
             return Ok(());
         }
-        let menu_bar = application
-            .mainMenu()
-            .context("find the application menu bar")?;
         let title = ns_string!("Window");
         let windows = NSMenu::initWithTitle(main.alloc(), title);
         windows.addItemWithTitle_action_keyEquivalent(
@@ -54,6 +57,40 @@ pub(crate) fn install() -> Result<()> {
 
         // Register before creating the workspace windows so AppKit handles item activation.
         application.setWindowsMenu(Some(&windows));
+    }
+    Ok(())
+}
+
+fn configure_quit_items(
+    menu_bar: &NSMenu,
+    target: &panel::DockTarget,
+    main: MainThreadMarker,
+) -> Result<()> {
+    // SAFETY: Winit has installed the application as the first submenu on the AppKit thread.
+    // The Dock retains the target, whose selector accepts an NSMenuItem.
+    unsafe {
+        let app_menu = menu_bar
+            .itemAtIndex(0)
+            .and_then(|item| item.submenu())
+            .context("find the application menu")?;
+        let terminate = app_menu.indexOfItemWithTarget_andAction(None, Some(sel!(terminate:)));
+        ensure!(terminate >= 0, "find the workspace quit command");
+        let quit_workspace = app_menu
+            .itemAtIndex(terminate)
+            .context("find the workspace quit command")?;
+        let command = NSEventModifierFlags::NSEventModifierFlagCommand;
+        let option = NSEventModifierFlags::NSEventModifierFlagOption;
+        quit_workspace.setTitle(ns_string!("Quit Workspace"));
+        quit_workspace.setKeyEquivalentModifierMask(command | option);
+
+        let close_remote = NSMenuItem::initWithTitle_action_keyEquivalent(
+            main.alloc(),
+            ns_string!("Close Remote Window"),
+            Some(sel!(subtractCloseFocusedWindow:)),
+            ns_string!("q"),
+        );
+        close_remote.setTarget(Some(target));
+        app_menu.insertItem_atIndex(&close_remote, terminate);
     }
     Ok(())
 }

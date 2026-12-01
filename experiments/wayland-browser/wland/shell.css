@@ -10,6 +10,7 @@
   --caption-height: 30px;
   --caption-surface: #fcfcfa;
   --caption-ink: #595852;
+  --app-control-fill: #f8f8f8;
   --focus: #73716c;
   --shade: #18181724;
   --overlay: #18181749;
@@ -29,6 +30,7 @@
   --dock-glass: #232321c7;
   --caption-surface: #232321;
   --caption-ink: #cbc9c1;
+  --app-control-fill: #1c1c1c;
   --focus: #b0aea6;
   --shade: #00000059;
   --overlay: #00000080;
@@ -78,6 +80,13 @@ body {
 #desktop .wland-window:not([data-wland-fullscreen]) {
   border-radius: 0 0 12px 12px;
   box-shadow: 0 0 0 1px var(--shade), 0 12px 36px var(--shade);
+}
+
+.application-control-cover {
+  position: absolute;
+  pointer-events: auto;
+  cursor: default;
+  background: var(--app-control-fill);
 }
 
 .window-caption {

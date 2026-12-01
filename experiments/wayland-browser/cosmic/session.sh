@@ -35,6 +35,9 @@ if command -v gsettings >/dev/null; then
         color_scheme=prefer-dark
     fi
     gsettings set org.gnome.desktop.interface color-scheme "$color_scheme"
+    if [[ "$SUBTRACT_COSMIC_MODE" != desktop ]]; then
+        gsettings set org.gnome.desktop.wm.preferences button-layout ':'
+    fi
     export SUBTRACT_SYNC_GTK_SCHEME=1
 fi
 
@@ -56,6 +59,7 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM
 
 if [[ "$SUBTRACT_COSMIC_MODE" == native ]]; then
+    export SUBTRACT_WINDOW_CONTROLS_FILE=/app/web/workspace-assets/window-controls.json
     /usr/local/bin/wayland-browser &
     relay=$!
     wait "$relay"

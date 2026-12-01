@@ -217,3 +217,94 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
   await expect.poll(grokColor).toBeLessThan(95);
   expect(errors).toEqual([]);
 });
+
+test('COSMIC apps have one set of window controls and keep their content interactive', async ({ page }) => {
+  const cosmicOrigin = process.env.SUBTRACT_COSMIC_CONTROLS_URL;
+  test.skip(!cosmicOrigin, 'Set SUBTRACT_COSMIC_CONTROLS_URL to a disposable COSMIC apps container.');
+  await page.setViewportSize({ width: 1680, height: 1160 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(cosmicOrigin);
+  await expect(page.locator('[data-session-state="connected"]')).toBeVisible();
+
+  const dock = page.getByRole('navigation', { name: 'Windows' });
+  const grok = page.getByRole('group', { name: 'Grok Bot', exact: true });
+  const grokIcon = dock.getByRole('button', { name: 'Grok Bot', exact: true });
+  await grokIcon.click();
+  const controls = grok.getByRole('group', { name: 'Window controls' });
+  await expect(controls.getByRole('button')).toHaveCount(3);
+  const box = await grok.boundingBox();
+  expect(box).not.toBeNull();
+  const close = controls.getByRole('button', { name: 'Close', exact: true });
+  const headerPixels = async () => {
+    // Grok Bot's signed-out page has a blank canvas here when Electron's
+    // own top-right buttons are disabled. Check app pixels, not shell labels.
+    const screenshot = await page.screenshot({
+      clip: { x: box.x + box.width - 124, y: box.y + 13, width: 118, height: 26 },
+    });
+    return page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+      const background = data[0];
+      let contrast = 0;
+      for (let offset = 0; offset < data.length; offset += 4) {
+        if (Math.abs(data[offset] - background) > 30) contrast++;
+      }
+      return { background, contrast };
+    }, screenshot.toString('base64'));
+  };
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => {
+    const { background, contrast } = await headerPixels();
+    return background > 180 && contrast < 8;
+  }).toBe(true);
+
+  await page.getByRole('combobox', { name: 'Appearance' }).selectOption('stone');
+  await expect.poll(async () => {
+    const { background, contrast } = await headerPixels();
+    return background < 95 && contrast < 8;
+  }).toBe(true);
+  const closeBox = await close.boundingBox();
+  expect(closeBox.x - box.x).toBeLessThan(32);
+  expect(closeBox.y).toBeLessThan(box.y);
+
+  // The same spot must no longer send a hidden Electron close request.
+  await page.mouse.click(box.x + box.width - 28, box.y + 26);
+  await expect(grok).toBeVisible();
+
+  // Terms opens a genuine Electron context menu without starting sign-in.
+  await page.mouse.click(box.x + box.width / 2 + 156, box.y + box.height - 42, { button: 'right' });
+  await expect.poll(() => grok.locator('canvas').count()).toBeGreaterThan(1);
+  await page.keyboard.press('Escape');
+  await expect(grok.locator('canvas')).toHaveCount(1);
+
+  const editor = page.getByRole('group', { name: /COSMIC Text Editor/ });
+  await dock.getByRole('button', { name: /COSMIC Text Editor/ }).click();
+  const editorBox = await editor.boundingBox();
+  expect(editorBox).not.toBeNull();
+  await page.mouse.click(editorBox.x + 82, editorBox.y + 20);
+  await expect.poll(() => editor.locator('canvas').count()).toBeGreaterThan(1);
+  await page.keyboard.press('Escape');
+  await expect(editor.locator('canvas')).toHaveCount(1);
+
+  await grokIcon.click();
+  await controls.getByRole('button', { name: 'Minimize', exact: true }).click();
+  await expect(grok).toBeHidden();
+  await grokIcon.click();
+  await expect(grok).toBeVisible();
+  await controls.getByRole('button', { name: 'Zoom', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Restore size', exact: true })).toBeVisible();
+  await expect.poll(async () => (await grok.boundingBox()).width).toBeGreaterThan(box.width);
+  await controls.getByRole('button', { name: 'Restore size', exact: true }).click();
+  await expect.poll(() => grok.boundingBox()).toEqual(box);
+  await close.click();
+  await expect(grok).toHaveCount(0);
+  await expect(grokIcon).toHaveCount(0);
+  await expect(editor).toBeVisible();
+});

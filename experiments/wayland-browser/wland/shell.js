@@ -1,4 +1,5 @@
 import { createWland } from '/vendor/wland/client.mjs';
+import { loadApplicationControls } from '/application-controls.js';
 import { createWorkspaceLayout } from '/workspace-layout.js';
 import { bindAppearance } from '/workspace-appearance.js';
 import { setDockIcon } from '/workspace-icons.js';
@@ -18,6 +19,7 @@ const buttons = new Map();
 const cards = new Map();
 const captions = new WeakMap();
 let desktopSession;
+let applicationControls;
 let layoutController;
 let synced = false;
 let lastDesktopFocus;
@@ -197,6 +199,7 @@ function updateSwitcher() {
     const view = views.get(window.key);
     if (view) updateWindowChrome(window, view, title);
   }
+  if (desktopSession) applicationControls?.update(desktopSession.view, windows, views, themeMenu.value);
   switcher.hidden = windows.length === 0;
   if (overview.open) updateOverview(windows, views);
   layoutController?.schedule();
@@ -241,6 +244,7 @@ window.addEventListener('keydown', (event) => {
 }, { capture: true });
 
 function onSessionEvent(event) {
+  applicationControls?.paint(event);
   if (event.type === 'synced') {
     synced = true;
     setStatus('connected', 'Connected');
@@ -258,6 +262,7 @@ function onSessionEvent(event) {
 }
 
 try {
+  applicationControls = await loadApplicationControls();
   desktopSession = await createWland({
     container: desktop,
     onWindowsChange: updateSwitcher,
