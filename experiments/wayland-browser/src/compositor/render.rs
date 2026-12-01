@@ -66,7 +66,7 @@ pub(super) fn refresh(
                 width: bounds.size.w,
                 height: bounds.size.h,
                 client_decorated: layer.client_decorated,
-                resizable: scene.is_some(),
+                resizable: super::resize_limits(&layer.surface).is_some(),
             });
         }
         if let Some(scene) = scene {

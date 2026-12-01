@@ -46,6 +46,9 @@ pub(crate) struct Frame {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Input<'a> {
     DismissPopups,
+    Focus {
+        id: u32,
+    },
     PointerMove {
         id: u32,
         x: i32,

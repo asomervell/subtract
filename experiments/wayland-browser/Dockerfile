@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --locked --release \
     && cargo build --locked --release --manifest-path demo/Cargo.toml
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS prototype
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpixman-1-0 libxkbcommon0 xkb-data \
     && rm -rf /var/lib/apt/lists/*
@@ -40,3 +40,20 @@ ENV WAYLAND_BROWSER_WEB=/app/web \
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["wayland-browser"]
+
+FROM prototype AS workspace
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl foot \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --user-group --uid 10001 workspace \
+    && install -d -o 10001 -g 10001 /workspace
+ENV WAYLAND_BROWSER_WORKSPACE=1 \
+    WAYLAND_BROWSER_SCENE_ONLY=1 \
+    SUBTRACT_WORKSPACE_DIR=/workspace \
+    SUBTRACT_EDITOR_FILE=/workspace/notes.md \
+    LANG=C.UTF-8
+WORKDIR /workspace
+USER 10001:10001
+
+FROM prototype AS default

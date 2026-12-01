@@ -8,13 +8,11 @@ pub(crate) use encode::unpremultiply;
 use std::{
     collections::{BTreeMap, HashSet},
     env, io,
-    process::{Child, Command},
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use smithay::{
     backend::renderer::{pixman::PixmanRenderer, utils::on_commit_buffer_handler},
     delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_decoration,
@@ -49,12 +47,16 @@ use smithay::{
     },
 };
 use subtract_scene::MAX_SURFACE_SIZE;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 use crate::{
+    apps,
+    controls::ControlReceiver,
     input::BrowserSeat,
-    session::{ClipboardText, Control, Snapshot, WindowMove},
+    session::{ClipboardText, Snapshot, WindowMove},
 };
+
+const FRAME_CALLBACK_INTERVAL: Duration = Duration::from_millis(8);
 
 pub(crate) struct Desktop {
     compositor: CompositorState,
@@ -395,18 +397,19 @@ impl Desktop {
             .map(|top| top.wl_surface().clone())
     }
 
-    pub(crate) fn resize_scene(&self, id: u32, width: u32, height: u32) {
-        if !(320..=MAX_SURFACE_SIZE).contains(&width) || !(200..=MAX_SURFACE_SIZE).contains(&height)
-        {
+    pub(crate) fn resize_window(&self, id: u32, width: u32, height: u32) {
+        if !(1..=MAX_SURFACE_SIZE).contains(&width) || !(1..=MAX_SURFACE_SIZE).contains(&height) {
             return;
         }
         let Some(toplevel) = self.windows.get(&id).filter(|top| top.alive()) else {
             return;
         };
-        if scene::current(toplevel.wl_surface()).is_some() {
-            toplevel.with_pending_state(|state| {
-                state.size = Some((width as i32, height as i32).into());
-            });
+        if let Some((horizontal, vertical)) = resize_limits(toplevel.wl_surface()) {
+            let size = (
+                (width as i32).clamp(horizontal.0, horizontal.1),
+                (height as i32).clamp(vertical.0, vertical.1),
+            );
+            toplevel.with_pending_state(|state| state.size = Some(size.into()));
             toplevel.send_pending_configure();
         }
     }
@@ -429,6 +432,29 @@ impl Desktop {
             popup.send_popup_done();
         }
     }
+}
+
+type AxisLimits = (i32, i32);
+
+fn resize_limits(surface: &WlSurface) -> Option<(AxisLimits, AxisLimits)> {
+    with_states(surface, |states| {
+        let mut cached_state = states.cached_state.get::<SurfaceCachedState>();
+        let state = cached_state.current();
+        let horizontal = axis_limits(state.min_size.w, state.max_size.w)?;
+        let vertical = axis_limits(state.min_size.h, state.max_size.h)?;
+        (horizontal.0 != horizontal.1 || vertical.0 != vertical.1).then_some((horizontal, vertical))
+    })
+}
+
+fn axis_limits(minimum: i32, maximum: i32) -> Option<AxisLimits> {
+    let maximum_surface = MAX_SURFACE_SIZE as i32;
+    let minimum = minimum.max(1);
+    let maximum = if maximum == 0 {
+        maximum_surface
+    } else {
+        maximum.min(maximum_surface)
+    };
+    (minimum <= maximum).then_some((minimum, maximum))
 }
 
 fn window_geometry_offset(surface: &WlSurface) -> Point<i32, Logical> {
@@ -469,7 +495,7 @@ fn title(surface: &WlSurface) -> String {
 
 pub(crate) fn run(
     updates: watch::Sender<Snapshot>,
-    mut inputs: mpsc::Receiver<Control>,
+    mut inputs: ControlReceiver,
     ready: oneshot::Sender<()>,
 ) -> Result<()> {
     let runtime = tempfile::tempdir().context("create private Wayland runtime directory")?;
@@ -480,7 +506,7 @@ pub(crate) fn run(
     let scene_only = env_flag("WAYLAND_BROWSER_SCENE_ONLY");
     let mut desktop = Desktop::new(&handle, scene_only)?;
     let mut renderer = PixmanRenderer::new().context("initialize Pixman renderer")?;
-    let mut apps = launch_demos(
+    let mut apps = apps::launch(
         runtime.path(),
         &socket,
         scene_only || env_flag("WAYLAND_BROWSER_SCENE"),
@@ -490,22 +516,21 @@ pub(crate) fn run(
 
     let _ = ready.send(());
     let started = Instant::now();
+    let mut next_frame_callback = started;
     let mut snapshot = encode::RawSnapshot::default();
     let mut seat = BrowserSeat::default();
-    while !inputs.is_closed() && !captures.is_closed() {
+    while !inputs.queue.is_closed() && !captures.is_closed() {
+        // Drain the wake pipe before the queue so concurrently arriving input can wake the next poll.
+        inputs.clear_wake().context("drain compositor wake pipe")?;
         accept_clients(&listener, &mut handle)?;
         display.dispatch_clients(&mut desktop)?;
         let time = started.elapsed().as_millis() as u32;
-        for input in std::iter::from_fn(|| inputs.try_recv().ok()).take(256) {
+        for input in std::iter::from_fn(|| inputs.queue.try_recv().ok()).take(256) {
             seat.handle(&mut desktop, input, time);
         }
         display.flush_clients()?;
         for app in &mut apps {
-            if let Some(status) = app.0.try_wait().context("poll Wayland demo process")?
-                && !status.success()
-            {
-                return Err(anyhow::anyhow!("Wayland demo exited with {status}"));
-            }
+            app.poll()?;
         }
         let mut changed = render::refresh(&mut desktop, &mut renderer, &mut snapshot);
         if let Some((controller, text)) = desktop.clipboard.take() {
@@ -519,11 +544,21 @@ pub(crate) fn run(
         if changed {
             captures.send_replace(snapshot.clone());
         }
-        for layer in desktop.layers() {
-            render::send_callbacks(&layer.surface, time);
+        let now = Instant::now();
+        if now >= next_frame_callback {
+            for layer in desktop.layers() {
+                render::send_callbacks(&layer.surface, time);
+            }
+            next_frame_callback = now + FRAME_CALLBACK_INTERVAL;
         }
         display.flush_clients()?;
-        thread::sleep(Duration::from_millis(8));
+        inputs
+            .wait(
+                &display,
+                &listener,
+                next_frame_callback.saturating_duration_since(Instant::now()),
+            )
+            .context("wait for Wayland or client input")?;
     }
     Ok(())
 }
@@ -535,42 +570,6 @@ fn accept_clients(listener: &ListeningSocket, display: &mut DisplayHandle) -> io
     Ok(())
 }
 
-struct DemoProcess(Child);
-
-impl Drop for DemoProcess {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 fn env_flag(name: &str) -> bool {
     env::var_os(name).is_some_and(|value| value == "1")
-}
-
-fn launch_demos(
-    runtime: &std::path::Path,
-    socket: &std::path::Path,
-    launch_editor: bool,
-) -> Result<Vec<DemoProcess>> {
-    let program = env::var_os("WAYLAND_BROWSER_DEMO").unwrap_or_else(|| "wayland-demo".into());
-    ensure!(
-        !program.is_empty(),
-        "WAYLAND_BROWSER_DEMO must name an executable"
-    );
-    ["notes", "reference"]
-        .into_iter()
-        .chain(launch_editor.then_some("scene-editor"))
-        .map(|name| {
-            let process = Command::new(&program)
-                .arg(name)
-                .env("XDG_RUNTIME_DIR", runtime)
-                .env("WAYLAND_DISPLAY", socket)
-                .env("XDG_SESSION_TYPE", "wayland")
-                .env_remove("DISPLAY")
-                .spawn()
-                .with_context(|| format!("launch {name} Wayland demo"))?;
-            Ok(DemoProcess(process))
-        })
-        .collect()
 }

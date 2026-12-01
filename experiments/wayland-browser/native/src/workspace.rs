@@ -13,16 +13,21 @@ use winit::{
     dpi::{LogicalSize, PhysicalSize},
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoopProxy},
-    platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS},
     window::{Window, WindowId},
 };
 
+#[cfg(target_os = "macos")]
+use winit::platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS};
+#[cfg(target_os = "linux")]
+use winit::platform::wayland::WindowAttributesExtWayland;
+
 use crate::{
+    clipboard::Clipboard,
     input::WindowInput,
     latency::Latency,
     layout::Layout,
-    metal::{Layer, Metal, WindowSurface},
     protocol::{Frame, Input, SceneUpdate, Update, Window as RemoteWindow},
+    renderer::{Layer, Renderer, WindowSurface},
     scene::SceneLayer,
     session::{Connection, Event, UpdateTiming},
 };
@@ -33,7 +38,8 @@ pub(crate) struct Workspace {
     endpoint: String,
     proxy: EventLoopProxy<Event>,
     connection: Option<Connection>,
-    metal: Option<Metal>,
+    renderer: Option<Renderer>,
+    clipboard: Option<Clipboard>,
     windows: BTreeMap<u32, AppWindow>,
     closed: BTreeSet<u32>,
     layout: Layout,
@@ -43,12 +49,15 @@ pub(crate) struct Workspace {
 }
 
 struct AppWindow {
+    #[cfg(target_os = "macos")]
+    menu_entry: crate::dock::WindowMenuEntry,
     window: Arc<Window>,
     surface: WindowSurface,
     input: WindowInput,
     title: String,
     size: (u32, u32),
     resizable: bool,
+    revealed: bool,
     last_resize_sent: Option<LogicalSize<u32>>,
     content: Option<(u32, Layer)>,
     scene: Option<(u32, SceneLayer)>,
@@ -69,7 +78,8 @@ impl Workspace {
             endpoint,
             proxy,
             connection: None,
-            metal: None,
+            renderer: None,
+            clipboard: None,
             windows: BTreeMap::new(),
             closed: BTreeSet::new(),
             layout: Layout::load(),
@@ -84,7 +94,10 @@ impl Workspace {
     }
 
     fn start(&mut self) -> Result<()> {
-        self.metal = Some(Metal::new().context("initialize Metal")?);
+        #[cfg(target_os = "macos")]
+        crate::dock::install()?;
+        self.renderer = Some(Renderer::new().context("initialize the GPU renderer")?);
+        self.clipboard = Some(Clipboard::start()?);
         self.connection = Some(Connection::start(
             &self.endpoint,
             self.proxy.clone(),
@@ -99,12 +112,14 @@ impl Workspace {
         update: Update,
         timing: Option<UpdateTiming>,
     ) -> Result<()> {
-        let metal = self.metal.as_ref().context("Metal has not started")?;
+        let renderer = self.renderer.as_ref().context("renderer has not started")?;
         match update {
             Update::State { windows } => self.apply_state(event_loop, windows),
             Update::ClipboardText { text } if !self.awaiting_state => {
-                if let Err(error) = crate::clipboard::set_text(&text) {
-                    eprintln!("Copy from Wayland to the Mac clipboard: {error:#}");
+                if let Some(clipboard) = &self.clipboard
+                    && let Err(error) = clipboard.set_text(text)
+                {
+                    eprintln!("Copy from remote Wayland to the local clipboard: {error:#}");
                 }
                 Ok(())
             }
@@ -118,7 +133,7 @@ impl Workspace {
             }
             Update::Frame(frame) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&frame.id) {
-                    window.apply_frame(metal, &frame)?;
+                    window.apply_frame(renderer, &frame)?;
                     if let Some(timing) = timing {
                         window.latency.updated(&frame, timing);
                     }
@@ -127,7 +142,7 @@ impl Workspace {
             }
             Update::Scene(scene) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&scene.id) {
-                    window.apply_scene(metal, &scene, timing);
+                    window.apply_scene(renderer, &scene, timing);
                 }
                 Ok(())
             }
@@ -146,7 +161,7 @@ impl Workspace {
         event_loop: &ActiveEventLoop,
         state: Vec<RemoteWindow>,
     ) -> Result<()> {
-        let metal = self.metal.as_ref().context("Metal has not started")?;
+        let renderer = self.renderer.as_ref().context("renderer has not started")?;
         let ids: BTreeSet<_> = state.iter().map(|window| window.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
         self.closed.retain(|id| ids.contains(id));
@@ -165,11 +180,21 @@ impl Workspace {
             } else {
                 let id = snapshot.id;
                 let position = self.layout.position(event_loop, &snapshot, index);
-                let window = AppWindow::new(event_loop, metal, snapshot, position)?;
+                let window = AppWindow::new(event_loop, renderer, snapshot, position)?;
                 self.windows.insert(id, window);
             }
         }
 
+        #[cfg(target_os = "macos")]
+        if self.awaiting_state
+            && let Some(connection) = &self.connection
+            && let Some((&id, _)) = self
+                .windows
+                .iter()
+                .find(|(_, window)| window.window.has_focus())
+        {
+            connection.send(Input::Focus { id });
+        }
         self.awaiting_state = false;
         Ok(())
     }
@@ -200,6 +225,7 @@ impl Workspace {
             .windows
             .get_mut(&id)
             .context("native window was removed")?;
+        #[cfg(target_os = "macos")]
         let event = if window.input.closes_window(&event) {
             WindowEvent::CloseRequested
         } else {
@@ -217,6 +243,14 @@ impl Workspace {
                     event_loop.exit();
                 }
             }
+            #[cfg(target_os = "macos")]
+            WindowEvent::Focused(true) => {
+                if !self.awaiting_state
+                    && let Some(connection) = &self.connection
+                {
+                    connection.send(Input::Focus { id });
+                }
+            }
             WindowEvent::Moved(_) => self.layout.remember(id, &window.window),
             WindowEvent::Resized(size) => {
                 if !self.awaiting_state
@@ -230,10 +264,10 @@ impl Workspace {
                 window.window.request_redraw();
             }
             WindowEvent::RedrawRequested => {
-                let metal = self.metal.as_ref().context("Metal has not started")?;
+                let renderer = self.renderer.as_ref().context("renderer has not started")?;
                 let content = window.content.iter().map(|(_, layer)| layer);
                 if window.surface.draw(
-                    metal,
+                    renderer,
                     window.size,
                     window.scene.as_ref().map(|(_, scene)| scene),
                     content.chain(window.popups.values()),
@@ -272,6 +306,7 @@ impl ApplicationHandler<Event> for Workspace {
         if self.connection.is_some() {
             return;
         }
+        #[cfg(target_os = "macos")]
         event_loop.set_allows_automatic_window_tabbing(false);
         if let Err(error) = self.start() {
             self.stop_with(event_loop, error);
@@ -339,19 +374,28 @@ impl ScenePresentation {
 impl AppWindow {
     fn new(
         event_loop: &ActiveEventLoop,
-        metal: &Metal,
+        renderer: &Renderer,
         snapshot: RemoteWindow,
-        position: winit::dpi::PhysicalPosition<i32>,
+        position: Option<winit::dpi::PhysicalPosition<i32>>,
     ) -> Result<Self> {
         let size = (snapshot.width, snapshot.height);
         let mut attributes = Window::default_attributes()
             .with_title(&snapshot.title)
             .with_inner_size(LogicalSize::new(size.0, size.1))
-            .with_position(position)
             .with_resizable(snapshot.resizable)
             .with_decorations(!snapshot.client_decorated)
-            .with_accepts_first_mouse(true)
             .with_visible(false);
+        #[cfg(target_os = "macos")]
+        {
+            attributes = attributes.with_accepts_first_mouse(true);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            attributes = attributes.with_name("com.subtractos.workspace", "subtract-workspace");
+        }
+        if let Some(position) = position {
+            attributes = attributes.with_position(position);
+        }
         if snapshot.resizable {
             attributes = attributes
                 .with_min_inner_size(MIN_EDITOR_SIZE)
@@ -363,18 +407,25 @@ impl AppWindow {
         let window = Arc::new(
             event_loop
                 .create_window(attributes)
-                .context("create AppKit window")?,
+                .context("create native window")?,
         );
-        // AppKit's constructor positions the content rect. Restore the saved frame origin.
-        window.set_outer_position(position);
-        let surface = metal.window(Arc::clone(&window))?;
+        if let Some(position) = position {
+            // AppKit's constructor positions the content rect. Restore the saved frame origin.
+            window.set_outer_position(position);
+        }
+        let surface = renderer.window(Arc::clone(&window))?;
+        #[cfg(target_os = "macos")]
+        let menu_entry = crate::dock::WindowMenuEntry::new(&window)?;
         Ok(Self {
+            #[cfg(target_os = "macos")]
+            menu_entry,
             window,
             surface,
             input: WindowInput::default(),
             title: snapshot.title,
             size,
             resizable: snapshot.resizable,
+            revealed: false,
             last_resize_sent: Some(LogicalSize::new(size.0, size.1)),
             content: None,
             scene: None,
@@ -386,7 +437,10 @@ impl AppWindow {
 
     fn update(&mut self, snapshot: &RemoteWindow) {
         self.title.clone_from(&snapshot.title);
-        self.window.set_title(&self.title);
+        let title_changed = self.window.title() != self.title;
+        if title_changed {
+            self.window.set_title(&self.title);
+        }
         if self.resizable != snapshot.resizable {
             self.resizable = snapshot.resizable;
             self.window.set_resizable(self.resizable);
@@ -410,6 +464,10 @@ impl AppWindow {
         if let Some(position) = restore_position {
             self.window.set_outer_position(position);
         }
+        #[cfg(target_os = "macos")]
+        if self.revealed && (title_changed || decorations_changed) {
+            self.menu_entry.sync();
+        }
     }
 
     fn forward_resize(&mut self, id: u32, connection: &Connection, size: PhysicalSize<u32>) {
@@ -428,7 +486,7 @@ impl AppWindow {
         }
     }
 
-    fn apply_frame(&mut self, metal: &Metal, frame: &Frame) -> Result<()> {
+    fn apply_frame(&mut self, renderer: &Renderer, frame: &Frame) -> Result<()> {
         if !frame.popup {
             self.scene = None;
             self.scene_presentation = None;
@@ -443,9 +501,9 @@ impl AppWindow {
                 .map(|(_, layer)| layer)
         };
         if let Some(layer) = existing.filter(|layer| layer.fits(frame)) {
-            layer.update(metal, frame);
+            layer.update(renderer, frame);
         } else {
-            let layer = metal.layer(frame)?;
+            let layer = renderer.layer(frame)?;
             if frame.popup {
                 self.popups.insert(frame.surface, layer);
             } else {
@@ -456,7 +514,12 @@ impl AppWindow {
         Ok(())
     }
 
-    fn apply_scene(&mut self, metal: &Metal, update: &SceneUpdate, timing: Option<UpdateTiming>) {
+    fn apply_scene(
+        &mut self,
+        renderer: &Renderer,
+        update: &SceneUpdate,
+        timing: Option<UpdateTiming>,
+    ) {
         let scene = &update.scene;
         self.size = (scene.width, scene.height);
         self.content = None;
@@ -468,7 +531,7 @@ impl AppWindow {
             self.scene = Some((update.surface, SceneLayer::default()));
         }
         if let Some((_, layer)) = &mut self.scene {
-            metal.update_scene(layer, scene);
+            renderer.update_scene(layer, scene);
             self.scene_presentation = timing.map(|timing| ScenePresentation {
                 timing,
                 commands: scene.commands.len(),
@@ -478,9 +541,12 @@ impl AppWindow {
         self.redraw(true);
     }
 
-    fn redraw(&self, show_window: bool) {
-        if show_window && self.window.is_visible() != Some(true) {
+    fn redraw(&mut self, show_window: bool) {
+        if show_window && !self.revealed {
+            self.revealed = true;
             self.window.set_visible(true);
+            #[cfg(target_os = "macos")]
+            self.menu_entry.sync();
         }
         self.window.request_redraw();
     }

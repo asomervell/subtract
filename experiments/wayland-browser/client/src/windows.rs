@@ -49,6 +49,7 @@ impl AppWindow {
         position: Point,
     ) -> Result<Self, JsValue> {
         let element = html_element(document, "article", "app-window")?;
+        element.set_id(&format!("app-window-{}", state.id));
         element.set_attribute("data-window-id", &state.id.to_string())?;
         element.set_tab_index(0);
         let titlebar = html_element(document, "header", "window-titlebar")?;

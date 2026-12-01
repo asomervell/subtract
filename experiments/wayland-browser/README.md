@@ -164,3 +164,63 @@ in the browser. A container restart ends the running apps.
 Run `SUBTRACT_WLAND_URL=http://127.0.0.1:8791 npm test -- wland.spec.mjs` from
 `experiments/wayland-browser/tests` to check the switcher, retained window and
 session IDs, and unsaved text after reload.
+
+### Keep the workspace on a Linux host
+
+Run Compose on the Linux machine that will hold the apps and files. The Wland
+workspace starts by default. Add the `native` profile to run the Smithay
+workspace with the drawing-command Editor and a foot terminal.
+
+```sh
+docker compose -f experiments/wayland-browser/deploy/compose.yml \
+  --profile native up --build -d --wait
+```
+
+Each session gets its own Docker volume at `/workspace`. In the Subtract
+workspaces, the Editor automatically saves `notes.md`, and the terminal starts
+in that same directory. Keep the volumes when replacing the containers. This
+editor accepts printable ASCII with LF newlines, up to 256 lines, 256 bytes per
+line, and 7 KiB of text. Use the COSMIC app profile for general-purpose editing.
+
+The Wland shell offers Paper and Stone, a dock, a window overview, and Tile and
+Float layouts. Wland retains the running Linux apps across a tab reload. The
+native client shows separate AppKit windows on macOS and Wayland windows on
+Linux. The Mac client lists the remote app windows in its Window menu. Linux
+needs a Vulkan driver and a running Wayland session. Install `wl-clipboard`
+there to receive copied URLs and text.
+
+```sh
+cargo build --locked --release --manifest-path experiments/wayland-browser/native/Cargo.toml
+./experiments/wayland-browser/native/target/release/subtract-workspace \
+  --endpoint http://127.0.0.1:8787
+```
+
+To build a Mac bundle that can reopen from Finder using a specific relay port,
+set `SUBTRACT_WAYLAND_DEFAULT_URL` when running `native/build-app.sh`. A launch
+with `--endpoint` still takes precedence.
+
+For another machine, forward the ports for the services you run. Open port
+8791 in a browser for the Wland workspace or pass port 8787 to the native
+client. The services publish on loopback.
+
+```sh
+ssh -N -L 8791:127.0.0.1:8791 -L 8787:127.0.0.1:8787 user@linux-host
+```
+
+The optional `cosmic` profile opens the official COSMIC Text Editor, Files,
+and Terminal as separate windows in the Subtract browser shell on port 8792.
+The `cosmic-desktop` profile on port 8793 runs the full upstream COSMIC session
+and presents its desktop in the browser. The `cosmic-native` profile serves
+the three official apps as separate windows through the native protocol on
+port 8794. These profiles install the existing Subtract theme configuration in
+Linux. For example, to start just the official apps for the native client,
+run the following and use port 8794 in its loopback endpoint.
+
+```sh
+docker compose -f experiments/wayland-browser/deploy/compose.yml \
+  up --build -d --wait cosmic-native
+```
+
+The full desktop disables XWayland and excludes its executable. Its stock
+COSMIC compositor package still declares the upstream dependency in package
+metadata. The Linux session holds the apps and files in all profiles.

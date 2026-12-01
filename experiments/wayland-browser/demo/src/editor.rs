@@ -19,6 +19,7 @@ const MAX_ROWS: usize = 256;
 const MAX_LINE_BYTES: usize = 256;
 // Leave room in the display list's text budget for line numbers.
 const MAX_DOCUMENT_BYTES: usize = 7 * 1024;
+pub(crate) const MAX_FILE_BYTES: usize = MAX_DOCUMENT_BYTES + MAX_ROWS - 1;
 
 const SAMPLE: &str = "# Workspace notes
 
@@ -80,7 +81,36 @@ pub(crate) struct Editor {
 
 impl Default for Editor {
     fn default() -> Self {
-        let lines = SAMPLE.split('\n').map(str::to_owned).collect();
+        Self::with_lines(SAMPLE.split('\n').map(str::to_owned).collect())
+    }
+}
+
+impl Editor {
+    pub(crate) fn from_document(text: &str) -> Result<Self, &'static str> {
+        if !text
+            .bytes()
+            .all(|byte| byte == b'\n' || byte.is_ascii_graphic() || byte == b' ')
+        {
+            return Err("the editor accepts printable ASCII and LF line endings");
+        }
+        let mut bytes = 0;
+        let mut lines = Vec::new();
+        for line in text.split('\n') {
+            bytes += line.len();
+            if line.len() > MAX_LINE_BYTES || lines.len() == MAX_ROWS || bytes > MAX_DOCUMENT_BYTES
+            {
+                return Err("the document exceeds 256 lines, 256 bytes per line, or 7 KiB of text");
+            }
+            lines.push(line.to_owned());
+        }
+        Ok(Self::with_lines(lines))
+    }
+
+    pub(crate) fn document(&self) -> String {
+        self.lines.join("\n")
+    }
+
+    fn with_lines(lines: Vec<String>) -> Self {
         Self {
             size: INITIAL_SIZE,
             lines,
@@ -92,9 +122,7 @@ impl Default for Editor {
             shortcuts: [false; 6],
         }
     }
-}
 
-impl Editor {
     pub(crate) fn size(&self) -> (i32, i32) {
         self.size
     }

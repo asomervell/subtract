@@ -4,6 +4,7 @@ mod input;
 mod protocol;
 mod scene;
 mod session;
+mod switcher;
 mod windows;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -15,6 +16,7 @@ use crate::{
     input::Interaction,
     protocol::{Input, Update, WindowState},
     session::Connection,
+    switcher::WindowSwitcher,
     windows::{AppWindow, Point, load_position},
 };
 
@@ -23,6 +25,7 @@ struct Desktop {
     document: Document,
     root: HtmlElement,
     status: HtmlElement,
+    switcher: WindowSwitcher,
     storage: Option<Storage>,
     windows: BTreeMap<u32, AppWindow>,
     connection: Option<Connection>,
@@ -83,6 +86,7 @@ impl Desktop {
             self.windows.insert(state.id, window);
         }
 
+        self.switcher.sync(&self.document, &windows)?;
         self.awaiting_snapshot = false;
         self.set_status("connected", "Connected")
     }
@@ -118,6 +122,7 @@ impl Desktop {
 
     fn mark_disconnected(&mut self) {
         self.awaiting_snapshot = true;
+        self.switcher.hide();
         report_error(self.reset_input());
         report_error(self.set_status("disconnected", "Reconnecting"));
     }
@@ -147,6 +152,7 @@ impl Desktop {
                 .style()
                 .set_property("z-index", &self.z_order.to_string())?;
             window.element.focus()?;
+            self.switcher.select(id)?;
         }
         Ok(())
     }
@@ -171,12 +177,14 @@ pub fn start() -> Result<(), JsValue> {
         .ok_or_else(|| JsValue::from_str("Browser document unavailable"))?;
     let root = page_element(&document, "desktop")?;
     let status = page_element(&document, "connection-status")?;
+    let switcher = WindowSwitcher::new(page_element(&document, "window-switcher")?);
     let storage = browser.session_storage().ok().flatten();
     let desktop = Rc::new(RefCell::new(Desktop {
         browser,
         document,
         root,
         status,
+        switcher,
         storage,
         windows: BTreeMap::new(),
         connection: None,

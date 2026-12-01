@@ -1,23 +1,36 @@
-//! Export an intentional remote text copy to the macOS pasteboard.
+//! Transfer intentional remote copies to the host clipboard.
 
-use anyhow::{Result, ensure};
-use objc2::runtime::ProtocolObject;
-use objc2_app_kit::NSPasteboard;
-use objc2_foundation::{MainThreadMarker, NSArray, NSString};
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
-pub(crate) fn set_text(text: &str) -> Result<()> {
-    ensure!(
-        MainThreadMarker::new().is_some(),
-        "write the Mac pasteboard on the AppKit thread"
-    );
-    let text = NSString::from_str(text);
-    let items = NSArray::from_vec(vec![ProtocolObject::from_retained(text)]);
-    // SAFETY: The main-thread check is above, and NSString implements NSPasteboardWriting.
-    let written = unsafe {
-        let pasteboard = NSPasteboard::generalPasteboard();
-        pasteboard.clearContents();
-        pasteboard.writeObjects(&items)
-    };
-    ensure!(written, "macOS rejected the remote clipboard text");
-    Ok(())
+use anyhow::Result;
+
+pub(crate) struct Clipboard {
+    #[cfg(target_os = "linux")]
+    pending: std::sync::mpsc::SyncSender<String>,
+}
+
+impl Clipboard {
+    pub(crate) fn start() -> Result<Self> {
+        #[cfg(target_os = "macos")]
+        return Ok(Self {});
+
+        #[cfg(target_os = "linux")]
+        return Ok(Self {
+            pending: linux::start()?,
+        });
+    }
+
+    pub(crate) fn set_text(&self, text: String) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        return macos::set_text(&text);
+
+        #[cfg(target_os = "linux")]
+        return self
+            .pending
+            .try_send(text)
+            .map_err(|_| anyhow::anyhow!("local clipboard is busy"));
+    }
 }

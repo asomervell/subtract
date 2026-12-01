@@ -48,6 +48,9 @@ impl BrowserSeat {
     fn input(&mut self, desktop: &mut Desktop, input: Input, time: u32) {
         match input {
             Input::DismissPopups => desktop.close_popups(),
+            Input::Focus { id } if desktop.window_surface(id).is_some() => {
+                self.focus(desktop, id, time)
+            }
             Input::PointerMove { id, x, y } => self.motion(desktop, id, (x, y).into(), time),
             Input::PointerLeave { id } if self.pointer == Some(id) => self.leave(desktop, time),
             Input::PointerButton {
@@ -77,7 +80,7 @@ impl BrowserSeat {
             Input::Scroll { id, x, y, delta_y } => {
                 self.scroll(desktop, id, (x, y).into(), delta_y, time)
             }
-            Input::Resize { id, width, height } => desktop.resize_scene(id, width, height),
+            Input::Resize { id, width, height } => desktop.resize_window(id, width, height),
             _ => {}
         }
     }

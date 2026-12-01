@@ -1,5 +1,5 @@
 #!/bin/bash
-# Capture the Wayland process identities before and after restarting the macOS client.
+# Capture the remote Wayland process identities before and after a client restart.
 # Pass the native executable and, optionally, the container name.
 set -euo pipefail
 
@@ -16,10 +16,21 @@ assert_absent() {
     fi
 }
 
-links=$(otool -L "$client")
-grep -q '/AppKit.framework/' <<< "$links"
-grep -q '/Metal.framework/' <<< "$links"
-assert_absent 'macOS client linkage' 'libX11|libxcb|XQuartz|Xwayland' "$links"
+case $(uname -s) in
+    Darwin)
+        links=$(otool -L "$client")
+        grep -q '/AppKit.framework/' <<< "$links"
+        grep -q '/Metal.framework/' <<< "$links"
+        ;;
+    Linux)
+        links=$(ldd "$client")
+        ;;
+    *)
+        printf 'Unsupported native client platform\n' >&2
+        exit 1
+        ;;
+esac
+assert_absent 'native client linkage' 'libX11|libxcb|XQuartz|Xwayland' "$links"
 
 inventory=$(docker exec "$container" dpkg-query -W -f '${binary:Package}\n')
 assert_absent 'container packages' '^xwayland|^xserver|^libx11|^libxcb' "$inventory"

@@ -1,18 +1,19 @@
 mod editor;
+mod editor_file;
 mod editor_surface;
 mod pixels;
 
 use std::error::Error;
 
-use editor_surface::EditorSurface;
+use editor_surface::{EditorSurface, RasterFrame};
 use pixels::{ADD_BUTTON, MENU_BUTTON, POPUP_SIZE, WINDOW_SIZE, WindowKind};
 use subtract_scene::{MAX_SURFACE_SIZE, SCENE_EDITOR_APP_ID};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat,
+        wl_shm, wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::xdg::shell::client::{
@@ -40,7 +41,7 @@ enum Action {
 
 enum App {
     Sample { kind: WindowKind, count: u32 },
-    Editor(EditorSurface),
+    Editor(Box<EditorSurface>),
 }
 
 struct Demo {
@@ -90,7 +91,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         toplevel.set_min_size(editor::MIN_SIZE.0, editor::MIN_SIZE.1);
         let max_size = MAX_SURFACE_SIZE as i32;
         toplevel.set_max_size(max_size, max_size);
-        App::Editor(EditorSurface::new(&globals, &qh, &surface)?)
+        App::Editor(Box::new(EditorSurface::new(
+            &globals, &qh, &surface, toplevel,
+        )?))
     };
     surface.commit();
 
@@ -244,6 +247,24 @@ impl Dispatch<wl_buffer::WlBuffer, ()> for Demo {
     ) {
         if let wl_buffer::Event::Release = event {
             buffer.destroy();
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, RasterFrame> for Demo {
+    fn event(
+        demo: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &RasterFrame,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if matches!(event, wl_callback::Event::Done { .. })
+            && let App::Editor(editor) = &mut demo.app
+            && editor.frame_done()
+        {
+            demo.redraw(SurfaceRole::Main, qh);
         }
     }
 }
@@ -429,8 +450,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Demo {
                 ..
             } => {
                 let pressed = state == wl_keyboard::KeyState::Pressed;
-                if matches!(demo.app, App::Editor(_)) {
-                    demo.edit(qh, |editor| editor.key(key, pressed));
+                if let App::Editor(editor) = &mut demo.app {
+                    if editor.key(key, pressed) {
+                        demo.redraw(SurfaceRole::Main, qh);
+                    }
                 } else if pressed {
                     match key {
                         1 => demo.close_menu(),

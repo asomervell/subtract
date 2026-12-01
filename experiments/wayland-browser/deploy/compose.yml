@@ -1,0 +1,105 @@
+name: subtract-workspace
+
+x-workspace-runtime: &workspace-runtime
+  init: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+
+x-cosmic-runtime: &cosmic-runtime
+  <<: *workspace-runtime
+  healthcheck:
+    test: [CMD, /usr/local/bin/subtract-cosmic-health]
+    interval: 5s
+    timeout: 3s
+    start_period: 30s
+
+x-cosmic-build: &cosmic-build
+  context: ../../..
+  dockerfile: experiments/wayland-browser/cosmic/Dockerfile
+  additional_contexts:
+    wland: service:wland
+
+services:
+  wland:
+    <<: *workspace-runtime
+    build:
+      context: ..
+      dockerfile: wland/Dockerfile
+    ports:
+      - target: 8080
+        published: "${SUBTRACT_WLAND_PORT:-8791}"
+        host_ip: 127.0.0.1
+    volumes:
+      - workspace:/workspace
+
+  native:
+    <<: *workspace-runtime
+    # The cosmic-native image needs this service's named build context.
+    profiles: [native, cosmic-native]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: workspace
+    ports:
+      - target: 8080
+        published: "${SUBTRACT_NATIVE_PORT:-8787}"
+        host_ip: 127.0.0.1
+    volumes:
+      - native_workspace:/workspace
+    healthcheck:
+      test: [CMD, curl, --noproxy, "*", --fail, --silent, --max-time, "2",
+             --output, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+
+  cosmic:
+    <<: *cosmic-runtime
+    profiles: [cosmic]
+    build:
+      <<: *cosmic-build
+      target: apps
+    ports:
+      - target: 8080
+        published: "${SUBTRACT_COSMIC_PORT:-8792}"
+        host_ip: 127.0.0.1
+    volumes:
+      - cosmic_workspace:/workspace
+
+  cosmic-desktop:
+    <<: *cosmic-runtime
+    profiles: [cosmic-desktop]
+    build:
+      <<: *cosmic-build
+      target: desktop
+    ports:
+      - target: 8080
+        published: "${SUBTRACT_COSMIC_DESKTOP_PORT:-8793}"
+        host_ip: 127.0.0.1
+    volumes:
+      - cosmic_desktop_workspace:/workspace
+
+  cosmic-native:
+    <<: *cosmic-runtime
+    profiles: [cosmic-native]
+    build:
+      <<: *cosmic-build
+      target: native
+      additional_contexts:
+        smithay: service:native
+    ports:
+      - target: 8080
+        published: "${SUBTRACT_COSMIC_NATIVE_PORT:-8794}"
+        host_ip: 127.0.0.1
+    volumes:
+      - cosmic_native_workspace:/workspace
+
+volumes:
+  workspace:
+  native_workspace:
+  cosmic_workspace:
+  cosmic_desktop_workspace:
+  cosmic_native_workspace:

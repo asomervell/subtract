@@ -35,16 +35,22 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends foot \
+    && apt-get install -y --no-install-recommends curl foot \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --user-group --uid 10001 workspace
+    && groupadd --gid 10001 workspace \
+    && useradd --create-home --gid workspace --uid 10001 workspace \
+    && install -d -o workspace -g workspace /workspace
 COPY --from=wland-assets /assets/wlandr /usr/local/bin/
 COPY --from=wland-assets /assets/web /app/web/vendor/wland/
 COPY --from=editor /src/demo/target/release/wayland-demo /usr/local/bin/
 COPY web/desktop.css /app/web/desktop.css
-COPY wland/index.html wland/shell.css wland/shell.js /app/web/
+COPY wland/index.html wland/shell.css wland/*.js /app/web/
 COPY --chmod=755 wland/session.sh /usr/local/bin/subtract-wland-session
-WORKDIR /home/workspace
+ENV LANG=C.UTF-8 \
+    SUBTRACT_EDITOR_FILE=/workspace/notes.md
+WORKDIR /workspace
 USER workspace
 EXPOSE 8080
+HEALTHCHECK --interval=5s --timeout=3s --start-period=10s \
+    CMD curl --noproxy "*" --fail --silent --max-time 2 --output /dev/null http://127.0.0.1:8080/
 ENTRYPOINT ["subtract-wland-session"]

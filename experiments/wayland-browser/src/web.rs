@@ -20,11 +20,12 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use serde::Deserialize;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
     compositor::unpremultiply,
+    controls::ControlSender,
     regions,
     session::{Control, Frame, Input, Snapshot, Update},
 };
@@ -34,7 +35,7 @@ type Output = SplitSink<WebSocket, Message>;
 #[derive(Clone)]
 struct WebState {
     snapshot: watch::Receiver<Snapshot>,
-    input: mpsc::Sender<Control>,
+    input: ControlSender,
     next_client: Arc<AtomicU64>,
 }
 
@@ -52,10 +53,11 @@ struct Capabilities {
 pub(crate) fn routes(
     web: PathBuf,
     snapshot: watch::Receiver<Snapshot>,
-    input: mpsc::Sender<Control>,
+    input: ControlSender,
 ) -> Router {
     Router::new()
         .route("/session", get(upgrade))
+        .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .fallback_service(ServeDir::new(web))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,

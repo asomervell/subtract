@@ -41,6 +41,9 @@ impl Desktop {
             return Ok(());
         }
         let Some(id) = event_window(event) else {
+            if closest(event, "[data-switch-window]").is_some() {
+                return Ok(());
+            }
             return self.send(&Input::DismissPopups);
         };
         let Some(window) = self.windows.get(&id) else {
@@ -165,6 +168,17 @@ impl Desktop {
     }
 
     fn key_down(&mut self, event: &KeyboardEvent) -> Result<(), JsValue> {
+        if event.code() == "F6"
+            && event.shift_key()
+            && !event.ctrl_key()
+            && !event.alt_key()
+            && !event.meta_key()
+            && self.switcher.visible()
+        {
+            event.prevent_default();
+            self.reset_input()?;
+            return self.switcher.focus();
+        }
         if browser_shortcut(event) {
             return Ok(());
         }
@@ -181,6 +195,22 @@ impl Desktop {
             }
         }
         Ok(())
+    }
+
+    fn switch_window(&mut self, event: &Event) -> Result<(), JsValue> {
+        let Some(id) = closest(event, "[data-switch-window]")
+            .and_then(|button| button.get_attribute("data-switch-window"))
+            .and_then(|id| id.parse::<u32>().ok())
+        else {
+            return Ok(());
+        };
+        if self.awaiting_snapshot || !self.windows.contains_key(&id) {
+            return Ok(());
+        }
+        self.raise(id)?;
+        self.reset_input()?;
+        self.send(&Input::DismissPopups)?;
+        self.send(&Input::Focus { id })
     }
 
     fn wheel(&mut self, event: &WheelEvent) -> Result<(), JsValue> {
@@ -325,6 +355,7 @@ pub(crate) fn bind(desktop: &Rc<RefCell<Desktop>>) -> Result<(), JsValue> {
     bind_event(desktop, "pointercancel", Desktop::pointer_end)?;
     bind_event(desktop, "keydown", Desktop::key_down)?;
     bind_event(desktop, "keyup", Desktop::key_up)?;
+    bind_event(desktop, "click", Desktop::switch_window)?;
 
     let root: EventTarget = desktop.borrow().root.clone().into();
     let wheel = Rc::clone(desktop);

@@ -1,0 +1,93 @@
+//! Let AppKit manage the workspace's Window menu and system Dock window list.
+
+use anyhow::{Context, Result, bail};
+use objc2::{rc::Retained, sel};
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView, NSWindow};
+use objc2_foundation::{MainThreadMarker, ns_string};
+use winit::{
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    window::Window,
+};
+
+pub(crate) fn install() -> Result<()> {
+    let main = MainThreadMarker::new().context("install the Window menu on the AppKit thread")?;
+    let application = NSApplication::sharedApplication(main);
+    // SAFETY: This runs on AppKit's main thread after winit installs its main menu.
+    // AppKit owns the menu hierarchy and dispatches these standard responder actions.
+    unsafe {
+        if application.windowsMenu().is_some() {
+            return Ok(());
+        }
+        let menu_bar = application
+            .mainMenu()
+            .context("find the application menu bar")?;
+        let title = ns_string!("Window");
+        let windows = NSMenu::initWithTitle(main.alloc(), title);
+        windows.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Minimize"),
+            Some(sel!(performMiniaturize:)),
+            ns_string!("m"),
+        );
+        windows.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Zoom"),
+            Some(sel!(performZoom:)),
+            ns_string!(""),
+        );
+        windows.addItem(&NSMenuItem::separatorItem(main));
+        windows.addItemWithTitle_action_keyEquivalent(
+            ns_string!("Bring All to Front"),
+            Some(sel!(arrangeInFront:)),
+            ns_string!(""),
+        );
+        let switcher = NSMenuItem::initWithTitle_action_keyEquivalent(
+            main.alloc(),
+            title,
+            None,
+            ns_string!(""),
+        );
+        switcher.setSubmenu(Some(&windows));
+        menu_bar.addItem(&switcher);
+
+        // Register before creating the workspace windows so AppKit handles item activation.
+        application.setWindowsMenu(Some(&windows));
+    }
+    Ok(())
+}
+
+pub(crate) struct WindowMenuEntry {
+    window: Retained<NSWindow>,
+}
+
+impl WindowMenuEntry {
+    pub(crate) fn new(window: &Window) -> Result<Self> {
+        MainThreadMarker::new().context("register a window on the AppKit thread")?;
+        let handle = window
+            .window_handle()
+            .context("get the AppKit window handle")?;
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+            bail!("expected an AppKit window handle");
+        };
+        // SAFETY: Winit's borrowed AppKit handle contains a live NSView on this main thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let window = view.window().context("find the AppKit view's window")?;
+        Ok(Self { window })
+    }
+
+    pub(crate) fn sync(&self) {
+        let application = NSApplication::sharedApplication(MainThreadMarker::from(&*self.window));
+        // SAFETY: This entry retains its main-thread NSWindow. changeWindowsItem updates
+        // AppKit's existing row if present and adds a row for otherwise excluded windows.
+        unsafe {
+            self.window.setExcludedFromWindowsMenu(false);
+            application.changeWindowsItem_title_filename(&self.window, &self.window.title(), false);
+        }
+    }
+}
+
+impl Drop for WindowMenuEntry {
+    fn drop(&mut self) {
+        let application = NSApplication::sharedApplication(MainThreadMarker::from(&*self.window));
+        // SAFETY: The retained NSWindow is still valid on the AppKit thread during teardown.
+        unsafe { application.removeWindowsItem(&self.window) };
+    }
+}

@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 
+cd /workspace
+if [ ! -w . ]; then
+    printf '%s\n' 'Workspace directory /workspace must be writable by UID and GID 10001.' >&2
+    exit 1
+fi
+
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d /tmp/subtract-wland.XXXXXX)
 export WAYLAND_DISPLAY=wayland-0
@@ -13,6 +19,10 @@ cleanup() {
     for process in "$terminal" "$editor" "$relay"; do
         if [ -n "$process" ]; then
             kill "$process" 2>/dev/null || true
+        fi
+    done
+    for process in "$terminal" "$editor" "$relay"; do
+        if [ -n "$process" ]; then
             wait "$process" 2>/dev/null || true
         fi
     done
@@ -40,4 +50,5 @@ editor=$!
 foot --title=Terminal --app-id=com.subtractos.Terminal /bin/sh &
 terminal=$!
 
+printf '%s\n' 'Started Editor and Terminal in /workspace.'
 wait "$relay"

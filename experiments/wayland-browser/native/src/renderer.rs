@@ -1,4 +1,4 @@
-//! Metal texture uploads and presentation for the native workspace.
+//! GPU uploads and presentation for the native workspace.
 
 use std::sync::Arc;
 
@@ -9,7 +9,12 @@ use winit::window::Window;
 use crate::protocol::{Frame, Region};
 use crate::scene::{self, SceneLayer};
 
-pub(crate) struct Metal {
+#[cfg(target_os = "macos")]
+const BACKEND: (wgpu::Backends, wgpu::Backend) = (wgpu::Backends::METAL, wgpu::Backend::Metal);
+#[cfg(target_os = "linux")]
+const BACKEND: (wgpu::Backends, wgpu::Backend) = (wgpu::Backends::VULKAN, wgpu::Backend::Vulkan);
+
+pub(crate) struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -39,30 +44,31 @@ pub(crate) struct WindowSurface {
     viewport_group: wgpu::BindGroup,
 }
 
-impl Metal {
+impl Renderer {
     pub(crate) fn new() -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::METAL,
+            backends: BACKEND.0,
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
-        .context("request the Metal adapter")?;
+        .context("request a native GPU adapter")?;
         let info = adapter.get_info();
         ensure!(
-            info.backend == wgpu::Backend::Metal,
-            "expected a Metal adapter"
+            info.backend == BACKEND.1,
+            "expected a {:?} adapter",
+            BACKEND.1,
         );
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("Subtract workspace"),
             ..Default::default()
         }))
-        .context("create the Metal device")?;
+        .context("create the GPU device")?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Wayland surface shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("metal.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("surface.wgsl").into()),
         });
         let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Display-list rectangle shader"),
@@ -78,7 +84,7 @@ impl Metal {
             ..Default::default()
         });
 
-        eprintln!("Metal adapter: {}", info.name);
+        eprintln!("{:?} adapter: {}", info.backend, info.name);
         Ok(Self {
             instance,
             adapter,
@@ -96,11 +102,11 @@ impl Metal {
         let surface = self
             .instance
             .create_surface(Arc::clone(&window))
-            .context("attach Metal to the AppKit window")?;
+            .context("attach the renderer to the native window")?;
         let size = window.inner_size();
         let mut configuration = surface
             .get_default_config(&self.adapter, size.width.max(1), size.height.max(1))
-            .context("find a Metal format for the AppKit window")?;
+            .context("find a presentation format for the native window")?;
         let formats = surface.get_capabilities(&self.adapter).formats;
         if let Some(format) = formats.into_iter().find(wgpu::TextureFormat::is_srgb) {
             configuration.format = format;
@@ -188,7 +194,7 @@ impl Metal {
         let max_dimension = self.device.limits().max_texture_dimension_2d;
         ensure!(
             (1..=max_dimension).contains(&width) && (1..=max_dimension).contains(&height),
-            "surface dimensions {width}×{height} exceed Metal texture limits"
+            "surface dimensions {width}×{height} exceed GPU texture limits"
         );
         Ok(self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Wayland surface pixels"),
@@ -251,15 +257,15 @@ impl Layer {
         self.texture.width() == frame.width && self.texture.height() == frame.height
     }
 
-    pub(crate) fn update(&mut self, metal: &Metal, frame: &Frame) {
+    pub(crate) fn update(&mut self, renderer: &Renderer, frame: &Frame) {
         let position = (frame.x, frame.y);
         if self.position != position {
-            metal
+            renderer
                 .queue
                 .write_buffer(&self.geometry, 0, geometry_bytes(frame).as_flattened());
             self.position = position;
         }
-        self.write_regions(&metal.queue, &frame.regions);
+        self.write_regions(&renderer.queue, &frame.regions);
     }
 
     fn write_regions(&self, queue: &wgpu::Queue, regions: &[Region]) {
@@ -302,7 +308,7 @@ fn geometry_bytes(frame: &Frame) -> [[u8; 4]; 4] {
 impl WindowSurface {
     pub(crate) fn draw<'a>(
         &mut self,
-        metal: &Metal,
+        renderer: &Renderer,
         content_size: (u32, u32),
         scene: Option<&SceneLayer>,
         layers: impl Iterator<Item = &'a Layer>,
@@ -312,7 +318,7 @@ impl WindowSurface {
         if size.width == 0 || size.height == 0 || width == 0 || height == 0 {
             return Ok(false);
         }
-        self.configure(metal, size.width, size.height);
+        self.configure(renderer, size.width, size.height);
         let frame = match self.surface.get_current_texture() {
             CurrentSurfaceTexture::Success(frame) => frame,
             CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -326,7 +332,7 @@ impl WindowSurface {
                 return Ok(false);
             }
             CurrentSurfaceTexture::Lost => {
-                *self = metal.window(Arc::clone(&self.window))?;
+                *self = renderer.window(Arc::clone(&self.window))?;
                 self.window.request_redraw();
                 return Ok(false);
             }
@@ -335,34 +341,35 @@ impl WindowSurface {
                 return Ok(false);
             }
             CurrentSurfaceTexture::Occluded => return Ok(false),
-            CurrentSurfaceTexture::Validation => bail!("Metal drawable validation failed"),
+            CurrentSurfaceTexture::Validation => bail!("native drawable validation failed"),
         };
-        metal.queue.write_buffer(
+        renderer.queue.write_buffer(
             &self.viewport,
             0,
             [width as f32, height as f32]
                 .map(f32::to_ne_bytes)
                 .as_flattened(),
         );
-        self.present(metal, frame, scene, layers);
+        self.present(renderer, frame, scene, layers);
         Ok(true)
     }
 
-    fn configure(&mut self, metal: &Metal, width: u32, height: u32) {
+    fn configure(&mut self, renderer: &Renderer, width: u32, height: u32) {
         if !self.configured
             || self.configuration.width != width
             || self.configuration.height != height
         {
             self.configuration.width = width;
             self.configuration.height = height;
-            self.surface.configure(&metal.device, &self.configuration);
+            self.surface
+                .configure(&renderer.device, &self.configuration);
             self.configured = true;
         }
     }
 
     fn present<'a>(
         &self,
-        metal: &Metal,
+        renderer: &Renderer,
         frame: wgpu::SurfaceTexture,
         scene: Option<&SceneLayer>,
         layers: impl Iterator<Item = &'a Layer>,
@@ -370,7 +377,7 @@ impl WindowSurface {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let mut encoder = metal
+        let mut encoder = renderer
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("compose Wayland window"),
@@ -405,8 +412,8 @@ impl WindowSurface {
             }
         }
         self.window.pre_present_notify();
-        metal.queue.submit([encoder.finish()]);
-        metal.queue.present(frame);
+        renderer.queue.submit([encoder.finish()]);
+        renderer.queue.present(frame);
     }
 }
 
@@ -457,32 +464,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rasterizes_ordered_display_list_rectangles_into_a_metal_texture() {
-        let metal = Metal::new().expect("initialize the Metal renderer");
+    fn rasterizes_ordered_display_list_rectangles_into_a_gpu_texture() {
+        let renderer = Renderer::new().expect("initialize the renderer");
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let pipeline = scene::pipeline(
-            &metal.device,
-            &metal.scene_shader,
-            &metal.viewport_layout,
+            &renderer.device,
+            &renderer.scene_shader,
+            &renderer.viewport_layout,
             format,
         );
-        let viewport = metal
+        let viewport = renderer
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: [4.0_f32, 3.0].map(f32::to_ne_bytes).as_flattened(),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-        let viewport = metal.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: None,
-            layout: &metal.viewport_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: viewport.as_entire_binding(),
-            }],
-        });
+        let viewport = renderer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &renderer.viewport_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: viewport.as_entire_binding(),
+                }],
+            });
         let mut layer = SceneLayer::default();
-        metal.update_scene(
+        renderer.update_scene(
             &mut layer,
             &Scene {
                 width: 4,
@@ -510,7 +519,7 @@ mod tests {
             height: 3,
             depth_or_array_layers: 1,
         };
-        let texture = metal.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
             mip_level_count: 1,
@@ -521,13 +530,13 @@ mod tests {
             view_formats: &[],
         });
         let row_stride = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let readback = metal.device.create_buffer(&wgpu::BufferDescriptor {
+        let readback = renderer.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(size.height * row_stride),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut encoder = metal.device.create_command_encoder(&Default::default());
+        let mut encoder = renderer.device.create_command_encoder(&Default::default());
         {
             let view = texture.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -556,19 +565,19 @@ mod tests {
             },
             size,
         );
-        let submitted = metal.queue.submit([encoder.finish()]);
+        let submitted = renderer.queue.submit([encoder.finish()]);
         let pixels = readback.slice(..);
         let (tx, rx) = mpsc::channel();
         pixels.map_async(wgpu::MapMode::Read, move |result| {
             let _ = tx.send(result);
         });
-        metal
+        renderer
             .device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submitted),
                 timeout: Some(Duration::from_secs(5)),
             })
-            .expect("finish Metal rendering and readback");
+            .expect("finish rendering and GPU readback");
         rx.recv_timeout(Duration::from_secs(5))
             .expect("receive readback status")
             .expect("map texture readback");

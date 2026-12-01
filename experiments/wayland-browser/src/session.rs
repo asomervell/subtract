@@ -98,6 +98,9 @@ pub(crate) enum Update<'a> {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Input {
     DismissPopups,
+    Focus {
+        id: u32,
+    },
     PointerMove {
         id: u32,
         x: f64,

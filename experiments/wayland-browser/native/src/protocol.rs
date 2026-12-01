@@ -71,6 +71,10 @@ pub(crate) struct Region {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Input {
     DismissPopups,
+    #[cfg(target_os = "macos")]
+    Focus {
+        id: u32,
+    },
     PointerMove {
         id: u32,
         x: f64,

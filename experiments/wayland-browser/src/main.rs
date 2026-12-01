@@ -1,4 +1,6 @@
+mod apps;
 mod compositor;
+mod controls;
 mod input;
 mod regions;
 mod session;
@@ -7,10 +9,7 @@ mod web;
 use std::{env, net::SocketAddr, path::PathBuf, process::ExitCode, thread};
 
 use anyhow::{Context, Result, anyhow};
-use tokio::{
-    net::TcpListener,
-    sync::{mpsc, watch},
-};
+use tokio::{net::TcpListener, sync::watch};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -34,7 +33,7 @@ async fn run() -> Result<()> {
         .await
         .context("bind HTTP listener")?;
     let (snapshot_tx, snapshot_rx) = watch::channel(session::Snapshot::default());
-    let (input_tx, input_rx) = mpsc::channel(256);
+    let (input_tx, input_rx) = controls::channel().context("open compositor control channel")?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     thread::Builder::new()
         .name("wayland".into())

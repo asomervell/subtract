@@ -1,11 +1,13 @@
-//! AppKit windows for a remote Wayland session, presented through Metal.
+//! Native windows for a remote Wayland session, presented through wgpu.
 
 mod clipboard;
+#[cfg(target_os = "macos")]
+mod dock;
 mod input;
 mod latency;
 mod layout;
-mod metal;
 mod protocol;
+mod renderer;
 mod scene;
 mod session;
 mod workspace;
@@ -15,9 +17,15 @@ use std::{env, process::ExitCode};
 use anyhow::{Context, Result, bail};
 use winit::event_loop::EventLoop;
 
+#[cfg(target_os = "linux")]
+use winit::platform::wayland::EventLoopBuilderExtWayland;
+
 use crate::{session::Event, workspace::Workspace};
 
-const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8787";
+const DEFAULT_ENDPOINT: &str = match option_env!("SUBTRACT_WAYLAND_DEFAULT_URL") {
+    Some(endpoint) => endpoint,
+    None => "http://127.0.0.1:8787",
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -33,13 +41,14 @@ fn run() -> Result<()> {
     let Some(endpoint) = endpoint()? else {
         return Ok(());
     };
-    let event_loop = EventLoop::<Event>::with_user_event()
-        .build()
-        .context("create the macOS event loop")?;
+    let mut builder = EventLoop::<Event>::with_user_event();
+    #[cfg(target_os = "linux")]
+    builder.with_wayland();
+    let event_loop = builder.build().context("create the native event loop")?;
     let mut workspace = Workspace::new(endpoint, event_loop.create_proxy());
     event_loop
         .run_app(&mut workspace)
-        .context("run the macOS event loop")?;
+        .context("run the native event loop")?;
     workspace.finish()
 }
 
