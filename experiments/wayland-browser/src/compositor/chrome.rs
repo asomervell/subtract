@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, env, fs};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use smithay::utils::{Logical, Point, Rectangle, Size};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Size};
 
 #[derive(Clone, Copy, Deserialize)]
 struct Control {
@@ -64,7 +64,7 @@ impl Control {
     }
 }
 
-pub(super) fn paint_background(pixels: &mut [u8], stride: usize, region: Rectangle<i32, Logical>) {
+pub(super) fn paint_background(pixels: &mut [u8], stride: usize, region: Rectangle<i32, Physical>) {
     let start = region.loc.x as usize * 4;
     let end = start + region.size.w as usize * 4;
     for row in pixels
@@ -108,7 +108,7 @@ mod tests {
         ];
         let original = pixels;
         let region = policy.regions(Some("app"), size).next().unwrap();
-        paint_background(&mut pixels, 3 * 4, region);
+        paint_background(&mut pixels, 3 * 4, region.to_physical(1));
         assert_eq!(&pixels[8..12], &[15, 30, 45, 128]);
         assert_eq!(&pixels[..8], &original[..8]);
         assert_eq!(&pixels[12..], &original[12..]);

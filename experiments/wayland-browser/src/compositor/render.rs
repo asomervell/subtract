@@ -105,7 +105,13 @@ pub(super) fn refresh(
                     ..old.as_ref().clone()
                 })
             }
-            _ => paint(renderer, &layer, bounds, &desktop.chrome),
+            _ => paint(
+                renderer,
+                &layer,
+                bounds,
+                &desktop.chrome,
+                desktop.raster_scale,
+            ),
         };
         match capture {
             Ok(frame) => {
@@ -137,43 +143,50 @@ fn paint(
     layer: &Layer,
     bounds: Rectangle<i32, Logical>,
     chrome: &chrome::Chrome,
+    scale: u8,
 ) -> Result<RawFrame> {
-    let (width, height) = (bounds.size.w, bounds.size.h);
+    let raster_scale = i32::from(scale);
+    let raster_size = bounds.size.to_physical(raster_scale);
     ensure!(
-        width <= 2048 && height <= 2048,
+        bounds.size.w <= subtract_scene::MAX_SURFACE_SIZE as i32
+            && bounds.size.h <= subtract_scene::MAX_SURFACE_SIZE as i32
+            && raster_size.w <= 4096
+            && raster_size.h <= 4096,
         "surface exceeds prototype size limit"
     );
-    let offset = layer.origin - bounds.loc;
+    let offset = (layer.origin - bounds.loc).to_physical(raster_scale);
     let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> =
         render_elements_from_surface_tree(
             renderer,
             &layer.surface,
-            (offset.x, offset.y),
-            1.0,
+            offset,
+            f64::from(scale),
             1.0,
             Kind::Unspecified,
         );
 
     // ABGR8888 is RGBA byte order on the little-endian Linux targets.
     let format = Fourcc::Abgr8888;
-    let mut image = renderer.create_buffer(format, (width, height).into())?;
+    let dimensions = (raster_size.w, raster_size.h);
+    let mut image = renderer.create_buffer(format, dimensions.into())?;
     let mut target = renderer.bind(&mut image)?;
-    let damage = [Rectangle::from_size((width, height).into())];
-    let mut frame = renderer.render(&mut target, (width, height).into(), Transform::Normal)?;
+    let damage = [Rectangle::from_size(raster_size)];
+    let mut frame = renderer.render(&mut target, dimensions.into(), Transform::Normal)?;
     frame.clear(Color32F::TRANSPARENT, &damage)?;
-    draw_render_elements(&mut frame, 1.0, &elements, &damage)?;
+    draw_render_elements(&mut frame, f64::from(scale), &elements, &damage)?;
     let _ = frame.finish()?;
 
-    let mapping = renderer.copy_framebuffer(
-        &target,
-        Rectangle::from_size((width, height).into()),
-        format,
-    )?;
+    let mapping =
+        renderer.copy_framebuffer(&target, Rectangle::from_size(dimensions.into()), format)?;
     let mut pixels = renderer.map_texture(&mapping)?.to_vec();
     if !layer.popup {
         with_app_id(&layer.surface, |app_id| {
             for region in chrome.regions(app_id, bounds.size) {
-                chrome::paint_background(&mut pixels, width as usize * 4, region);
+                chrome::paint_background(
+                    &mut pixels,
+                    raster_size.w as usize * 4,
+                    region.to_physical(raster_scale),
+                );
             }
         });
     }
@@ -182,8 +195,9 @@ fn paint(
         surface: layer.id,
         x: bounds.loc.x,
         y: bounds.loc.y,
-        width,
-        height,
+        width: bounds.size.w,
+        height: bounds.size.h,
+        scale,
         popup: layer.popup,
         pixels: Arc::new(pixels),
     })

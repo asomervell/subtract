@@ -85,7 +85,11 @@ function capturePreview(canvas, window) {
   if (!window) return;
   const { conn, surface } = window;
   const source = desktopSession.view.canvas(conn, surface);
-  if (!source?.width || !source.height || source.width * source.height > 4_000_000) return;
+  if (!source?.width || !source.height || source.width * source.height > 8_388_608) return;
+  const preview = canvas.getBoundingClientRect();
+  const scaleFactor = devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(preview.width * scaleFactor));
+  canvas.height = Math.max(1, Math.round(preview.height * scaleFactor));
 
   let image = source;
   let flipped = false;

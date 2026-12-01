@@ -43,6 +43,19 @@ fi
 
 if [[ "$SUBTRACT_COSMIC_MODE" != desktop ]]; then
     export SUBTRACT_HEADER_INSET=80
+    export SUBTRACT_HOST_GLASS=1
+    # These profiles use the Subtract themes installed in this image. Migrate
+    # the previous defaults while preserving manually selected icon themes.
+    for mode in Light Dark; do
+        previous_theme="\"MacTahoe-Glass-$mode\""
+        for component in "$mode" "$mode.Builder"; do
+            setting="$XDG_CONFIG_HOME/cosmic/com.system76.CosmicTheme.$component/v2/icon_theme"
+            if [[ -f "$setting" && $(cat "$setting") == "$previous_theme" ]]; then
+                printf '"Subtract-Glass-%s"\n' "$mode" > "$setting"
+            fi
+        done
+    done
+    dbus-update-activation-environment SUBTRACT_HEADER_INSET SUBTRACT_HOST_GLASS
 fi
 
 relay=

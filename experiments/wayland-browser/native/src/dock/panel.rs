@@ -1,19 +1,24 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSApplication, NSBackingStoreType, NSButton, NSCellImagePosition, NSColor,
-    NSImage, NSMenuItem, NSPanel, NSScreen, NSScrollView, NSScrollerStyle, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAccessibility, NSAccessibilityButtonRole, NSApplication, NSBackingStoreType, NSButton,
+    NSCellImagePosition, NSColor, NSImage, NSMenuItem, NSPanel, NSScreen, NSScrollView,
+    NSScrollerStyle, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{MainThreadMarker, NSObject, NSPoint, NSRect, NSSize, NSString, ns_string};
-use winit::event_loop::EventLoopProxy;
+use winit::{event_loop::EventLoopProxy, window::Theme};
 
 use crate::session::Event;
 
-const ICON_SIZE: f64 = 22.0;
+const APP_ICON_SIZE: f64 = 36.0;
+const FALLBACK_ICON_SIZE: f64 = 22.0;
 const BUTTON_SIZE: f64 = 46.0;
 const ICON_GAP: f64 = 4.0;
 const DOCK_HEIGHT: f64 = 58.0;
@@ -31,14 +36,33 @@ pub(crate) struct Dock {
     scroll: Retained<NSScrollView>,
     document: Retained<NSView>,
     buttons: BTreeMap<u32, DockButton>,
+    icons: BTreeMap<AppIcon, IconImages>,
     target: Retained<DockTarget>,
     focused: Option<u32>,
+    theme: Theme,
 }
 
 struct DockButton {
     button: Retained<NSButton>,
     title: String,
-    symbol: &'static str,
+    icon: AppIcon,
+    fallback: Option<Retained<NSImage>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum AppIcon {
+    Editor,
+    Files,
+    Terminal,
+    Grok,
+    OhMyPi,
+    Generic,
+}
+
+#[derive(Default)]
+struct IconImages {
+    light: Option<Retained<NSImage>>,
+    dark: Option<Retained<NSImage>>,
 }
 
 declare_class!(
@@ -109,8 +133,10 @@ impl Dock {
             scroll,
             document,
             buttons: BTreeMap::new(),
+            icons: load_icons(main),
             target,
             focused: None,
+            theme: Theme::Light,
         })
     }
 
@@ -119,15 +145,20 @@ impl Dock {
         let main = MainThreadMarker::from(&*self.panel);
         for window in windows {
             live.insert(window.id);
-            let symbol = symbol_for(window.app_id, window.title);
+            let icon = icon_for(window.app_id, window.title);
             if self
                 .buttons
                 .get(&window.id)
-                .is_some_and(|button| button.title == window.title && button.symbol == symbol)
+                .is_some_and(|button| button.title == window.title && button.icon == icon)
             {
                 continue;
             }
-            let button = DockButton::new(main, &self.target, &window, symbol);
+            let button = DockButton::new(main, &self.target, &window, icon);
+            button.set_icon(
+                self.icons
+                    .get(&icon)
+                    .and_then(|images| images.for_theme(self.theme)),
+            );
             button.set_focused(self.focused == Some(window.id));
             // SAFETY: Both objects are live views on the AppKit thread.
             unsafe { self.document.addSubview(&button.button) };
@@ -135,6 +166,21 @@ impl Dock {
         }
         self.buttons.retain(|id, _| live.contains(id));
         self.layout();
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
+        if self.theme == theme {
+            return;
+        }
+        self.theme = theme;
+        for (&id, button) in &self.buttons {
+            button.set_icon(
+                self.icons
+                    .get(&button.icon)
+                    .and_then(|images| images.for_theme(theme)),
+            );
+            button.set_focused(self.focused == Some(id));
+        }
     }
 
     pub(crate) fn focus(&mut self, id: u32) {
@@ -190,48 +236,69 @@ impl DockButton {
         main: MainThreadMarker,
         target: &DockTarget,
         window: &DockWindow<'_>,
-        symbol: &'static str,
+        icon: AppIcon,
     ) -> Self {
         let title = NSString::from_str(window.title);
         // SAFETY: The button target outlives all buttons and the action accepts NSButton.
-        let button = unsafe {
+        let (button, fallback) = unsafe {
             let button = NSButton::buttonWithTitle_target_action(
                 &title,
                 Some(target),
                 Some(sel!(subtractActivateWindow:)),
                 main,
             );
-            if let Some(icon) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(symbol),
+            let fallback = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &NSString::from_str(icon.symbol()),
                 Some(&title),
-            ) {
-                icon.setSize(NSSize::new(ICON_SIZE, ICON_SIZE));
-                icon.setTemplate(true);
-                button.setImage(Some(&icon));
-                button.setImagePosition(NSCellImagePosition::NSImageOnly);
+            );
+            if let Some(image) = &fallback {
+                image.setSize(NSSize::new(FALLBACK_ICON_SIZE, FALLBACK_ICON_SIZE));
+                image.setTemplate(true);
             }
             button.setBordered(false);
             button.setTag(window.id as isize);
             button.setToolTip(Some(&title));
+            button.setAccessibilityRole(Some(NSAccessibilityButtonRole));
             button.setAccessibilityLabel(Some(&title));
-            button
+            (button, fallback)
         };
         Self {
             button,
             title: window.title.to_owned(),
-            symbol,
+            icon,
+            fallback,
+        }
+    }
+
+    fn set_icon(&self, image: Option<&NSImage>) {
+        let image = image.or(self.fallback.as_deref());
+        // SAFETY: The image and button are retained and used on the AppKit thread.
+        unsafe {
+            self.button.setImage(image);
+            self.button.setImagePosition(if image.is_some() {
+                NSCellImagePosition::NSImageOnly
+            } else {
+                NSCellImagePosition::NSNoImage
+            });
         }
     }
 
     fn set_focused(&self, focused: bool) {
         // SAFETY: The button and its dynamic system colors are used on the AppKit thread.
         unsafe {
-            let tint = if focused {
-                NSColor::controlAccentColor()
+            self.button.setAccessibilitySelected(focused);
+            if self.button.image().is_some_and(|image| !image.isTemplate()) {
+                self.button.setContentTintColor(None);
+                self.button.setAlphaValue(if focused { 1.0 } else { 0.82 });
             } else {
-                NSColor::labelColor()
-            };
-            self.button.setContentTintColor(Some(&tint));
+                let tint = if focused {
+                    NSColor::controlAccentColor()
+                } else {
+                    NSColor::labelColor()
+                };
+                self.button.setAlphaValue(1.0);
+                self.button.setContentTintColor(Some(&tint));
+            }
         }
     }
 }
@@ -271,27 +338,116 @@ fn make_panel(main: MainThreadMarker, bounds: NSRect) -> Retained<NSPanel> {
     }
 }
 
-fn symbol_for(app_id: Option<&str>, title: &str) -> &'static str {
+impl AppIcon {
+    const BUNDLED: [Self; 5] = [
+        Self::Editor,
+        Self::Files,
+        Self::Terminal,
+        Self::Grok,
+        Self::OhMyPi,
+    ];
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Editor => "doc.text",
+            Self::Files => "folder",
+            Self::Terminal => "terminal",
+            Self::Grok => "sparkles",
+            Self::OhMyPi => "chevron.left.forwardslash.chevron.right",
+            Self::Generic => "macwindow",
+        }
+    }
+
+    fn file(self, theme: Theme) -> Option<PathBuf> {
+        let file = match self {
+            Self::Editor => "com.system76.CosmicEdit.png",
+            Self::Files => "com.system76.CosmicFiles.png",
+            Self::Terminal => "com.system76.CosmicTerm.png",
+            Self::Grok => return Some(PathBuf::from("grok-bot.png")),
+            Self::OhMyPi => return Some(PathBuf::from("oh-my-pi.png")),
+            Self::Generic => return None,
+        };
+        let scheme = match theme {
+            Theme::Dark => "dark",
+            Theme::Light => "light",
+        };
+        Some(Path::new(scheme).join(file))
+    }
+}
+
+impl IconImages {
+    fn for_theme(&self, theme: Theme) -> Option<&NSImage> {
+        match theme {
+            Theme::Light => self.light.as_deref().or(self.dark.as_deref()),
+            Theme::Dark => self.dark.as_deref().or(self.light.as_deref()),
+        }
+    }
+}
+
+fn load_icons(main: MainThreadMarker) -> BTreeMap<AppIcon, IconImages> {
+    let Some(directory) = env::current_exe()
+        .ok()
+        .and_then(|path| Some(path.parent()?.parent()?.join("Resources/DockIcons")))
+    else {
+        return BTreeMap::new();
+    };
+    AppIcon::BUNDLED
+        .into_iter()
+        .map(|icon| {
+            let light_file = icon.file(Theme::Light);
+            let dark_file = icon.file(Theme::Dark);
+            let light = light_file
+                .as_ref()
+                .and_then(|file| load_icon(main, &directory.join(file)));
+            let dark = if dark_file == light_file {
+                light.clone()
+            } else {
+                dark_file
+                    .as_ref()
+                    .and_then(|file| load_icon(main, &directory.join(file)))
+            };
+            (icon, IconImages { light, dark })
+        })
+        .collect()
+}
+
+fn load_icon(main: MainThreadMarker, file: &Path) -> Option<Retained<NSImage>> {
+    if !file.is_file() {
+        return None;
+    }
+    let file = NSString::from_str(file.to_str()?);
+    // SAFETY: The file name is valid and the image is initialized on the AppKit thread.
+    unsafe {
+        let image = NSImage::initWithContentsOfFile(main.alloc(), &file)?;
+        image.setSize(NSSize::new(APP_ICON_SIZE, APP_ICON_SIZE));
+        image.setTemplate(false);
+        Some(image)
+    }
+}
+
+fn icon_for(app_id: Option<&str>, title: &str) -> AppIcon {
     match app_id.unwrap_or_default().to_ascii_lowercase().as_str() {
-        "com.system76.cosmicedit" | "com.subtractos.sceneeditor" => return "doc.text",
-        "com.system76.cosmicfiles" => return "folder",
-        "com.system76.cosmicterm" => return "terminal",
-        "com.subtractos.ohmypi" => return "chevron.left.forwardslash.chevron.right",
-        "grok-bot" | "grokbot" => return "sparkles",
+        "com.system76.cosmicedit" | "com.subtractos.editor" | "com.subtractos.sceneeditor" => {
+            return AppIcon::Editor;
+        }
+        "com.system76.cosmicfiles" => return AppIcon::Files,
+        "com.system76.cosmicterm" | "com.subtractos.terminal" => return AppIcon::Terminal,
+        "com.subtractos.ohmypi" => return AppIcon::OhMyPi,
+        "grok-bot" | "grokbot" => return AppIcon::Grok,
         _ => {}
     }
     if title.contains("COSMIC Text Editor") || title.starts_with("Workspace Notes") {
-        "doc.text"
+        AppIcon::Editor
     } else if title.contains("COSMIC Files") {
-        "folder"
+        AppIcon::Files
     } else if title.contains("COSMIC Terminal") {
-        "terminal"
+        AppIcon::Terminal
     } else if title.contains("Oh My Pi") {
-        "chevron.left.forwardslash.chevron.right"
+        AppIcon::OhMyPi
     } else if title.contains("Grok Bot") || title.contains("GrokBot") {
-        "sparkles"
+        AppIcon::Grok
     } else {
-        "macwindow"
+        AppIcon::Generic
     }
 }
 
@@ -317,21 +473,30 @@ fn frames(visible: NSRect, count: usize) -> (NSRect, NSRect) {
 
 #[cfg(test)]
 mod tests {
-    use super::{frames, rect, symbol_for};
+    use super::{AppIcon, Theme, frames, icon_for, rect};
 
     #[test]
     fn icons_prefer_app_identity_and_support_older_servers() {
         assert_eq!(
-            symbol_for(Some("com.system76.CosmicTerm"), "Shell"),
-            "terminal"
+            icon_for(Some("com.system76.CosmicTerm"), "Shell"),
+            AppIcon::Terminal
         );
-        assert_eq!(symbol_for(None, "Home — COSMIC Files"), "folder");
-        assert_eq!(symbol_for(Some("grok-bot"), "Settings"), "sparkles");
+        assert_eq!(icon_for(None, "Home — COSMIC Files"), AppIcon::Files);
+        assert_eq!(icon_for(Some("grok-bot"), "Settings"), AppIcon::Grok);
         assert_eq!(
-            symbol_for(Some("com.subtractos.OhMyPi"), "Session"),
-            "chevron.left.forwardslash.chevron.right"
+            icon_for(Some("com.subtractos.OhMyPi"), "Session"),
+            AppIcon::OhMyPi
         );
-        assert_eq!(symbol_for(None, "Unknown app"), "macwindow");
+        assert_eq!(icon_for(None, "Unknown app"), AppIcon::Generic);
+        assert_ne!(
+            AppIcon::Editor.file(Theme::Light),
+            AppIcon::Editor.file(Theme::Dark)
+        );
+        assert_eq!(
+            AppIcon::Grok.file(Theme::Light),
+            AppIcon::Grok.file(Theme::Dark)
+        );
+        assert!(AppIcon::Generic.file(Theme::Light).is_none());
     }
 
     #[test]

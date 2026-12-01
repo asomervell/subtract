@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM debian:bookworm-slim AS wland-assets
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl patch \
     && rm -rf /var/lib/apt/lists/*
 ARG TARGETARCH
 WORKDIR /assets
+COPY wland/premultiplied-shm-alpha.patch ./
 # Both artifacts come from wland commit 002383796c74597894915157484431dd4afdf1f0.
 RUN set -eu; \
     case "$TARGETARCH" in \
@@ -19,6 +20,7 @@ RUN set -eu; \
     curl -fsSL --retry 3 "$release/wland.tgz" -o wland.tgz; \
     printf '%s  %s\n' a95a2be4ab6b79e758554ffc07b63dd32884b86b6a9d9fdfca289e3309840cc0 wland.tgz | sha256sum -c -; \
     tar -xzf wland.tgz; \
+    patch --batch --fuzz=0 -p1 -d package/dist < premultiplied-shm-alpha.patch; \
     mkdir web; \
     cp package/LICENSE web/; \
     for module in client clipboard dnd engine input link-stream link-ws present remote-core view wm; do \

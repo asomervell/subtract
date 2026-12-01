@@ -8,12 +8,16 @@ use serde::{Deserialize, Serialize};
 use subtract_scene::{MAX_SCENE_BYTES, Scene};
 
 const MAX_SURFACE_SIZE: u32 = 2048;
-const MAX_PNG_BYTES: usize = 20 * 1024 * 1024;
+const MAX_RASTER_SCALE: u32 = 2;
+const MAX_RASTER_SIZE: u32 = MAX_SURFACE_SIZE * MAX_RASTER_SCALE;
+// Allow an incompressible Retina frame, PNG overhead, and the legacy Base64 envelope.
+const MAX_PNG_BYTES: usize = (MAX_RASTER_SIZE as usize).pow(2) * 4 + 2 * 1024 * 1024;
+pub(crate) const MAX_FRAME_MESSAGE_BYTES: usize = MAX_PNG_BYTES.div_ceil(3) * 4 + 4096;
 const MAX_WINDOWS: usize = 128;
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 const SCENE_ENVELOPE_BYTES: usize = 128;
 const REGION_SIZE: u32 = 128;
-const MAX_REGIONS: usize = (MAX_SURFACE_SIZE / REGION_SIZE).pow(2) as usize;
+const MAX_REGIONS: usize = (MAX_RASTER_SIZE / REGION_SIZE).pow(2) as usize;
 
 #[derive(Debug)]
 pub(crate) enum Update {
@@ -69,9 +73,16 @@ pub(crate) struct Frame {
     pub(crate) y: i32,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    pub(crate) scale: u32,
     pub(crate) popup: bool,
     pub(crate) reset: bool,
     pub(crate) regions: Vec<Region>,
+}
+
+impl Frame {
+    pub(crate) fn raster_size(&self) -> (u32, u32) {
+        (self.width * self.scale, self.height * self.scale)
+    }
 }
 
 #[derive(Debug)]
@@ -169,8 +180,14 @@ struct WireFrame {
     y: i32,
     width: u32,
     height: u32,
+    #[serde(default = "unit_scale")]
+    scale: u32,
     popup: bool,
     png: String,
+}
+
+const fn unit_scale() -> u32 {
+    1
 }
 
 pub(crate) fn decode_update(message: &str) -> Result<Update> {
@@ -213,7 +230,7 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
 }
 
 fn decode_legacy_frame(frame: WireFrame) -> Result<Frame> {
-    validate_size(frame.width, frame.height)?;
+    let (width, height) = raster_size(frame.width, frame.height, frame.scale)?;
     ensure!(
         frame.png.len() <= MAX_PNG_BYTES.div_ceil(3) * 4,
         "encoded PNG exceeds the frame limit"
@@ -226,38 +243,47 @@ fn decode_legacy_frame(frame: WireFrame) -> Result<Frame> {
         y: frame.y,
         width: frame.width,
         height: frame.height,
+        scale: frame.scale,
         popup: frame.popup,
         reset: true,
         regions: vec![Region {
             x: 0,
             y: 0,
-            width: frame.width,
-            height: frame.height,
-            rgba: decode_png(&bytes, frame.width, frame.height)
+            width,
+            height,
+            rgba: decode_png(&bytes, width, height)
                 .with_context(|| format!("decode remote surface {}", frame.surface))?,
         }],
     })
 }
 
 pub(crate) fn decode_regions(message: &[u8]) -> Result<Update> {
-    let mut payload = message
-        .strip_prefix(b"SRG1")
-        .context("unsupported binary surface update")?;
+    let (mut payload, wire_scale, scale) = if let Some(payload) = message.strip_prefix(b"SRG1") {
+        (payload, 0, 1)
+    } else if let Some(payload) = message.strip_prefix(b"SRG2") {
+        (payload, 2, 2)
+    } else {
+        return Err(anyhow!("unsupported binary surface update"));
+    };
     let id = read_u32(&mut payload)?;
     let surface = read_u32(&mut payload)?;
     let x = read_u32(&mut payload)? as i32;
     let y = read_u32(&mut payload)? as i32;
     let width = read_u32(&mut payload)?;
     let height = read_u32(&mut payload)?;
-    validate_size(width, height)?;
-    let (&[flags, reserved, count_hi, count_lo], mut payload) = payload
-        .split_first_chunk::<4>()
-        .context("truncated surface flags and region count")?;
-    ensure!(flags & !0b11 == 0 && reserved == 0, "invalid surface flags");
+    let (raster_width, raster_height) = raster_size(width, height, scale)?;
+    let (&[flags, scale_tag, count_hi, count_lo], mut payload) =
+        payload
+            .split_first_chunk::<4>()
+            .context("truncated surface flags and region count")?;
+    ensure!(
+        flags & !0b11 == 0 && scale_tag == wire_scale,
+        "invalid surface flags or scale tag"
+    );
     let reset = flags & 0b10 != 0;
     let popup = flags & 0b01 != 0;
     let count = usize::from(u16::from_be_bytes([count_hi, count_lo]));
-    let regions = read_regions(&mut payload, width, height, count, reset)?;
+    let regions = read_regions(&mut payload, raster_width, raster_height, count, reset)?;
     ensure!(payload.is_empty(), "unexpected bytes after surface regions");
     Ok(Update::Frame(Frame {
         id,
@@ -266,6 +292,7 @@ pub(crate) fn decode_regions(message: &[u8]) -> Result<Update> {
         y,
         width,
         height,
+        scale,
         popup,
         reset,
         regions,
@@ -332,6 +359,15 @@ fn validate_size(width: u32, height: u32) -> Result<()> {
         "invalid Wayland surface size {width}×{height}"
     );
     Ok(())
+}
+
+fn raster_size(width: u32, height: u32, scale: u32) -> Result<(u32, u32)> {
+    validate_size(width, height)?;
+    ensure!(
+        (1..=MAX_RASTER_SCALE).contains(&scale),
+        "unsupported Wayland raster scale {scale}"
+    );
+    Ok((width * scale, height * scale))
 }
 
 fn decode_png(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
@@ -403,11 +439,71 @@ mod tests {
     }
 
     fn push_region(message: &mut Vec<u8>, x: u32, width: u32, rgba: &[u8]) {
-        let png = test_png(width, 1, rgba);
-        for value in [x, 0, width, 1, png.len() as u32] {
+        push_tile(message, [x, 0, width, 1], rgba);
+    }
+
+    fn push_tile(message: &mut Vec<u8>, rectangle: [u32; 4], rgba: &[u8]) {
+        let [_, _, width, height] = rectangle;
+        let png = test_png(width, height, rgba);
+        for value in rectangle.into_iter().chain([png.len() as u32]) {
             message.extend_from_slice(&value.to_be_bytes());
         }
         message.extend_from_slice(&png);
+    }
+
+    #[test]
+    fn retina_reset_uses_physical_tiles_and_logical_popup_bounds() {
+        let mut message = region_header(0b11, 2);
+        message[..4].copy_from_slice(b"SRG2");
+        message[20..24].copy_from_slice(&65_u32.to_be_bytes());
+        message[29] = 2;
+        push_tile(&mut message, [0, 0, 128, 2], &[0; 128 * 2 * 4]);
+        let edge = [255, 40, 9, 128].repeat(4);
+        push_tile(&mut message, [128, 0, 2, 2], &edge);
+        let Update::Frame(frame) = decode_regions(&message).expect("decode a Retina popup") else {
+            panic!("expected binary popup frame");
+        };
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height),
+            (-12, 65, 65, 1)
+        );
+        assert_eq!(frame.scale, 2);
+        assert_eq!(frame.raster_size(), (130, 2));
+        assert_eq!(frame.regions[1].x, 128);
+        assert_eq!(frame.regions[1].rgba, edge);
+
+        message[29] = 0;
+        assert!(
+            decode_regions(&message).is_err(),
+            "SRG2 must identify 2× pixels"
+        );
+        assert_eq!(
+            raster_size(2048, 2048, 2).expect("max Retina extent"),
+            (4096, 4096)
+        );
+    }
+
+    #[test]
+    fn retina_json_retains_legacy_logical_geometry_and_straight_alpha() {
+        let mut message = test_frame();
+        let pixels = [90, 127, 220, 64].repeat(8);
+        message["scale"] = 2.into();
+        message["png"] = STANDARD.encode(test_png(4, 2, &pixels)).into();
+        let Update::Frame(frame) = decode_update(&message.to_string()).expect("decode Retina PNG")
+        else {
+            panic!("expected JSON popup frame");
+        };
+        assert_eq!(
+            (frame.x, frame.y, frame.width, frame.height),
+            (-12, 65, 2, 1)
+        );
+        assert_eq!(frame.raster_size(), (4, 2));
+        assert_eq!((frame.regions[0].width, frame.regions[0].height), (4, 2));
+        assert_eq!(frame.regions[0].rgba, pixels);
+        for invalid_scale in [0, 1, 3] {
+            message["scale"] = invalid_scale.into();
+            assert!(decode_update(&message.to_string()).is_err());
+        }
     }
 
     #[test]
@@ -421,6 +517,7 @@ mod tests {
         assert_eq!((frame.id, frame.surface, frame.x, frame.y), (2, 4, -12, 65));
         assert!(frame.popup && !frame.reset);
         assert_eq!((frame.width, frame.height), (129, 1));
+        assert_eq!(frame.scale, 1);
         let region = &frame.regions[0];
         assert_eq!(
             (region.x, region.y, region.width, region.height),
@@ -476,6 +573,7 @@ mod tests {
         assert_eq!((frame.id, frame.surface), (2, 4));
         assert_eq!((frame.x, frame.y), (-12, 65));
         assert_eq!((frame.width, frame.height), (2, 1));
+        assert_eq!(frame.scale, 1);
         assert!(frame.popup);
         assert!(frame.reset);
         assert_eq!(frame.regions.len(), 1);

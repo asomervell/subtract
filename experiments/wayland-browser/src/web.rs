@@ -37,6 +37,7 @@ struct WebState {
     snapshot: watch::Receiver<Snapshot>,
     input: ControlSender,
     next_client: Arc<AtomicU64>,
+    retina: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +68,7 @@ pub(crate) fn routes(
             snapshot,
             input,
             next_client: Arc::new(AtomicU64::new(1)),
+            retina: std::env::var_os("SUBTRACT_RASTER_SCALE").is_some_and(|value| value == "2"),
         })
 }
 
@@ -82,6 +84,16 @@ async fn upgrade(
     let native = headers
         .get("x-subtract-native")
         .is_some_and(|value| value == "1");
+    if state.retina
+        && native
+        && headers.get("x-subtract-raster-scale") != Some(&HeaderValue::from_static("2"))
+    {
+        return (
+            StatusCode::UPGRADE_REQUIRED,
+            "This Retina session requires an updated native Subtract client.",
+        )
+            .into_response();
+    }
     let rendering = Rendering {
         regions: native
             && headers
@@ -277,7 +289,8 @@ fn legacy_frame(frame: &Frame) -> anyhow::Result<Message> {
     let mut pixels = frame.pixels.as_ref().clone();
     unpremultiply(&mut pixels);
     let mut bytes = Vec::new();
-    let mut encoder = png::Encoder::new(&mut bytes, frame.width as u32, frame.height as u32);
+    let (width, height) = frame.raster_size();
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_compression(png::Compression::Fast);
     encoder.write_header()?.write_image_data(&pixels)?;
@@ -297,6 +310,40 @@ async fn send(socket: &mut Output, update: Update<'_>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_frames_keep_logical_bounds_and_encode_the_backing_pixels() {
+        for scale in [1, 2] {
+            let frame = Frame {
+                id: 3,
+                surface: 7,
+                x: -1,
+                y: 2,
+                width: 2,
+                height: 3,
+                scale,
+                popup: true,
+                tiles: vec![],
+                pixels: Arc::new(vec![0; 24 * usize::from(scale).pow(2)]),
+            };
+            let Message::Text(payload) = legacy_frame(&frame).expect("PNG encodes") else {
+                panic!("expected a JSON frame");
+            };
+            let json: serde_json::Value = serde_json::from_str(&payload).expect("frame JSON");
+            assert_eq!(json["x"], -1);
+            assert_eq!(json["y"], 2);
+            assert_eq!(json["width"], 2);
+            assert_eq!(json["height"], 3);
+            assert_eq!(json["scale"], scale);
+            let png = STANDARD.decode(json["png"].as_str().unwrap()).unwrap();
+            let decoder = png::Decoder::new(std::io::Cursor::new(png));
+            let image = decoder.read_info().unwrap();
+            assert_eq!(
+                image.info().size(),
+                (2 * u32::from(scale), 3 * u32::from(scale))
+            );
+        }
+    }
 
     #[test]
     fn session_requires_a_matching_loopback_origin() {

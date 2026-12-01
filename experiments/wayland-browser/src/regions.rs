@@ -7,7 +7,9 @@ const TILE_HEADER_BYTES: usize = 20;
 
 /// Encodes one surface update against the most recent frame sent to this client.
 pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
-    let base = previous.filter(|old| old.width == frame.width && old.height == frame.height);
+    let base = previous.filter(|old| {
+        (old.width, old.height, old.scale) == (frame.width, frame.height, frame.scale)
+    });
     let tiles: Vec<_> = frame
         .tiles
         .iter()
@@ -24,7 +26,12 @@ pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
             .map(|tile| TILE_HEADER_BYTES + tile.png.len())
             .sum::<usize>();
     let mut message = Vec::with_capacity(size);
-    message.extend_from_slice(b"SRG1");
+    let (magic, scale) = if frame.scale == 2 {
+        (b"SRG2", 2)
+    } else {
+        (b"SRG1", 0)
+    };
+    message.extend_from_slice(magic);
     message.extend_from_slice(&frame.id.to_be_bytes());
     message.extend_from_slice(&frame.surface.to_be_bytes());
     message.extend_from_slice(&frame.x.to_be_bytes());
@@ -32,7 +39,7 @@ pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
     message.extend_from_slice(&frame.width.to_be_bytes());
     message.extend_from_slice(&frame.height.to_be_bytes());
     message.push(u8::from(frame.popup) | (u8::from(base.is_none()) << 1));
-    message.push(0);
+    message.push(scale);
     message.extend_from_slice(&(tiles.len() as u16).to_be_bytes());
     for tile in tiles {
         message.extend_from_slice(&tile.x.to_be_bytes());
@@ -68,6 +75,7 @@ mod tests {
             y: 4,
             width: 256,
             height: 128,
+            scale: 1,
             popup: true,
             tiles,
             pixels: Arc::default(),
@@ -90,5 +98,21 @@ mod tests {
         assert_eq!(&partial[32..36], &128_u32.to_be_bytes());
         assert_eq!(&partial[52..], &[3]);
         assert_eq!(encode(&changed, Some(&changed)).len(), HEADER_BYTES);
+    }
+
+    #[test]
+    fn sends_logical_popup_bounds_and_physical_tile_offsets_at_2x() {
+        let old = frame(vec![tile(0, 1)]);
+        let mut scaled = frame(vec![tile(384, 2)]);
+        scaled.scale = 2;
+        let message = encode(&scaled, Some(&old));
+        assert_eq!(&message[..4], b"SRG2");
+        assert_eq!(&message[12..16], &(-3_i32).to_be_bytes());
+        assert_eq!(&message[16..20], &4_i32.to_be_bytes());
+        assert_eq!(&message[20..24], &256_i32.to_be_bytes());
+        assert_eq!(&message[24..28], &128_i32.to_be_bytes());
+        assert_eq!(&message[28..32], &[3, 2, 0, 1]);
+        assert_eq!(&message[32..36], &384_u32.to_be_bytes());
+        assert_eq!(&encode(&scaled, Some(&scaled))[28..32], &[1, 2, 0, 0]);
     }
 }

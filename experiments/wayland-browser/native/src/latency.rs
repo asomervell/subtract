@@ -98,6 +98,7 @@ mod tests {
             y: 0,
             width: 128,
             height: 128,
+            scale: 1,
             popup: false,
             reset: false,
             regions: Vec::new(),

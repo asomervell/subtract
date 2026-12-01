@@ -26,8 +26,8 @@ for specification in "$@"; do
     crate=${header%/src/widget/header_bar.rs}
     patch --directory "$crate" --strip=1 --fuzz=0 < /usr/local/share/subtract/header-inset.patch
 
-    # Cargo validates every vendored source file. Update the patched file's
-    # checksum without changing the package identity or dependency lockfile.
+    # Cargo validates every vendored source file. Update the patched files'
+    # checksums without changing the package identity or dependency lockfile.
     python3 - "$crate" <<'PY'
 import hashlib
 import json
@@ -37,10 +37,10 @@ import sys
 crate = Path(sys.argv[1])
 checksum = crate / '.cargo-checksum.json'
 metadata = json.loads(checksum.read_text())
-path = 'src/widget/header_bar.rs'
-if path not in metadata['files']:
-    raise SystemExit(f'{path} is missing from the vendored crate checksum')
-metadata['files'][path] = hashlib.sha256((crate / path).read_bytes()).hexdigest()
+for path in ('src/widget/header_bar.rs', 'src/app/cosmic.rs'):
+    if path not in metadata['files']:
+        raise SystemExit(f'{path} is missing from the vendored crate checksum')
+    metadata['files'][path] = hashlib.sha256((crate / path).read_bytes()).hexdigest()
 checksum.write_text(json.dumps(metadata, separators=(',', ':')) + '\n')
 PY
 

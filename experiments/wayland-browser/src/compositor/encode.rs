@@ -25,6 +25,7 @@ pub(super) struct RawFrame {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    pub scale: u8,
     pub popup: bool,
     pub pixels: Arc<Vec<u8>>,
 }
@@ -102,8 +103,10 @@ fn update_snapshot(
 }
 
 fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> {
-    let previous = old.filter(|old| old.width == raw.width && old.height == raw.height);
-    let (width, height) = (raw.width as usize, raw.height as usize);
+    let previous =
+        old.filter(|old| (old.width, old.height, old.scale) == (raw.width, raw.height, raw.scale));
+    let scale = usize::from(raw.scale);
+    let (width, height) = (raw.width as usize * scale, raw.height as usize * scale);
     let (tiles, pixels_changed) = encode_tiles(raw, previous.map(Arc::as_ref), width, height)?;
     if let Some(old) = previous
         && !pixels_changed
@@ -118,6 +121,7 @@ fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> 
         y: raw.y,
         width: raw.width,
         height: raw.height,
+        scale: raw.scale,
         popup: raw.popup,
         tiles,
         pixels: Arc::clone(&raw.pixels),
@@ -261,6 +265,21 @@ mod tests {
         assert!(Arc::ptr_eq(&initial, &latest));
     }
 
+    #[test]
+    fn scale_changes_rebuild_tiles_at_physical_size() {
+        let mut frame = sample_frame(65, 3);
+        let initial = encode_frame(&frame, None).expect("encode 1× surface");
+        frame.scale = 2;
+        frame.pixels = Arc::new(vec![0; 130 * 6 * 4]);
+        let latest = encode_frame(&frame, Some(&initial)).expect("encode 2× surface");
+        assert_eq!((latest.width, latest.height), (65, 3));
+        assert_eq!(latest.raster_size(), (130, 6));
+        assert_eq!(latest.tiles.len(), 2);
+        let edge = &latest.tiles[1];
+        assert_eq!((edge.x, edge.y, edge.width, edge.height), (128, 0, 2, 6));
+        assert!(!Arc::ptr_eq(&initial.tiles[0], &latest.tiles[0]));
+    }
+
     fn sample_frame(width: usize, height: usize) -> RawFrame {
         RawFrame {
             id: 1,
@@ -269,6 +288,7 @@ mod tests {
             y: 0,
             width: width as i32,
             height: height as i32,
+            scale: 1,
             popup: true,
             pixels: Arc::new(vec![0; width * height * 4]),
         }

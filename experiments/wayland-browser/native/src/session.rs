@@ -33,11 +33,10 @@ use tokio_tungstenite::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use crate::protocol::{Input, Update, decode_regions, decode_update};
+use crate::protocol::{Input, MAX_FRAME_MESSAGE_BYTES, Update, decode_regions, decode_update};
 
 const INPUT_CAPACITY: usize = 256;
 const RESERVED_INPUT_CAPACITY: usize = 32;
-const FRAME_MESSAGE_BYTES: usize = 24 * 1024 * 1024;
 const PENDING_MESSAGES: usize = 1;
 const RETRY_DELAY: Duration = Duration::from_millis(750);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -129,6 +128,9 @@ impl Endpoint {
         request
             .headers_mut()
             .insert("x-subtract-native", HeaderValue::from_static("1"));
+        request
+            .headers_mut()
+            .insert("x-subtract-raster-scale", HeaderValue::from_static("2"));
         if self.capabilities.regions {
             request
                 .headers_mut()
@@ -237,8 +239,8 @@ async fn connect_loop(
 
 async fn connect(endpoint: &Endpoint) -> Result<Socket> {
     let config = WebSocketConfig::default()
-        .max_message_size(Some(FRAME_MESSAGE_BYTES))
-        .max_frame_size(Some(FRAME_MESSAGE_BYTES));
+        .max_message_size(Some(MAX_FRAME_MESSAGE_BYTES))
+        .max_frame_size(Some(MAX_FRAME_MESSAGE_BYTES));
     let (socket, _) = timeout(
         CONNECT_TIMEOUT,
         connect_async_with_config(endpoint.request()?, Some(config), true),
@@ -390,6 +392,7 @@ mod tests {
             assert_eq!(request.uri().authority().expect("authority"), authority);
             assert_eq!(request.headers()[header::ORIGIN], origin);
             assert_eq!(request.headers()["x-subtract-native"], "1");
+            assert_eq!(request.headers()["x-subtract-raster-scale"], "2");
             assert_eq!(request.headers()["x-subtract-regions"], "1");
             assert_eq!(request.headers()["x-subtract-scenes"], "1");
         }
@@ -402,6 +405,7 @@ mod tests {
             .request()
             .expect("create legacy session request");
         assert_eq!(request.headers()["x-subtract-native"], "1");
+        assert_eq!(request.headers()["x-subtract-raster-scale"], "2");
         assert!(!request.headers().contains_key("x-subtract-regions"));
         assert!(!request.headers().contains_key("x-subtract-scenes"));
     }

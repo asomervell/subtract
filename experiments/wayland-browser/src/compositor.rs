@@ -23,7 +23,7 @@ use smithay::{
         utils::{bbox_from_surface_tree, under_from_surface_tree},
     },
     input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
         wayland_server::{
@@ -32,11 +32,12 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
         },
     },
-    utils::{Logical, Point, Rectangle, Serial},
+    utils::{Logical, Point, Rectangle, Serial, Transform},
     wayland::{
         buffer::BufferHandler,
         compositor::{
-            CompositorClientState, CompositorHandler, CompositorState, get_parent, with_states,
+            CompositorClientState, CompositorHandler, CompositorState, get_parent,
+            send_surface_state, with_states,
         },
         output::OutputHandler,
         shell::xdg::{
@@ -75,6 +76,7 @@ pub(crate) struct Desktop {
     dirty: HashSet<ObjectId>,
     layout_changed: bool,
     scene_only: bool,
+    raster_scale: u8,
     server_decorations: bool,
     chrome: chrome::Chrome,
     next_id: u32,
@@ -115,6 +117,11 @@ impl CompositorHandler for Desktop {
             root = parent;
         }
         self.output.enter(surface);
+        if self.raster_scale == 2 {
+            with_states(surface, |states| {
+                send_surface_state(surface, states, 2, Transform::Normal);
+            });
+        }
         self.dirty.insert(root.id());
     }
 }
@@ -259,6 +266,13 @@ impl Layer {
 
 impl Desktop {
     fn new(display: &DisplayHandle, scene_only: bool) -> Result<Self> {
+        let raster_scale = if env::var_os("SUBTRACT_RASTER_SCALE").is_some_and(|value| value == "2")
+        {
+            2
+        } else {
+            1
+        };
+        let scale = i32::from(raster_scale);
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(display, "browser");
         seat.add_keyboard(Default::default(), 200, 25)
@@ -275,16 +289,25 @@ impl Desktop {
             },
         );
         let mode = Mode {
-            size: (1280, 800).into(),
+            size: (1280 * scale, 800 * scale).into(),
             refresh: 60_000,
         };
         output.create_global::<Self>(display);
-        output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
+        output.change_current_state(
+            Some(mode),
+            None,
+            Some(Scale::Integer(scale)),
+            Some((0, 0).into()),
+        );
         output.set_preferred(mode);
         scene::register(display);
 
         Ok(Self {
-            compositor: CompositorState::new::<Self>(display),
+            compositor: if raster_scale == 2 {
+                CompositorState::new_v6::<Self>(display)
+            } else {
+                CompositorState::new::<Self>(display)
+            },
             shm: ShmState::new::<Self>(display, vec![]),
             shell: XdgShellState::new::<Self>(display),
             _decorations: XdgDecorationState::new::<Self>(display),
@@ -299,6 +322,7 @@ impl Desktop {
             dirty: HashSet::new(),
             layout_changed: false,
             scene_only,
+            raster_scale,
             server_decorations: env::var_os("SUBTRACT_SERVER_DECORATIONS")
                 .is_some_and(|value| value == "1"),
             chrome: chrome::Chrome::load()?,

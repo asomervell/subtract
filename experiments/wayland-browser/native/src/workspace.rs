@@ -258,6 +258,9 @@ impl Workspace {
         if self.color_scheme.replace(theme) == Some(theme) && !initial {
             return;
         }
+        if let Some(dock) = &mut self.dock {
+            dock.set_theme(theme);
+        }
         let scheme = match theme {
             Theme::Light => ColorScheme::Light,
             Theme::Dark => ColorScheme::Dark,

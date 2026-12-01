@@ -213,11 +213,20 @@ shell on port 8792.
 The `cosmic-desktop` profile on port 8793 runs the full upstream COSMIC session
 and presents its desktop in the browser. The `cosmic-native` profile serves
 the same apps as separate windows through the native protocol on port 8794.
+Each Compose profile runs its own Linux session.
 The browser’s Paper and Stone selector updates the Linux session theme, and the
 native Mac client sends the system appearance to its own session. COSMIC apps
 apply that setting to their content, and the Linux Settings portal supplies it
 to Electron apps such as Grok Bot. Each client draws its own frosted dock with
 app icons and provides left-side window controls.
+
+The native COSMIC profile gives Wayland apps a 2× output. Smithay keeps
+window, popup, and input coordinates in logical points and sends the backing
+pixels as changed PNG regions. Use a current Mac client with this profile.
+Wland takes its scale from the browser’s device pixel ratio. Editor, Files,
+and Terminal paint translucent backgrounds in both seamless profiles. The
+Mac and browser composite that transparency against their own backdrop.
+Grok Bot and Oh My Pi control their own content opacity.
 
 For integrated headers, the compositor tells the client when an app has
 left room for the traffic lights. The Mac client extends each eligible
@@ -249,6 +258,10 @@ run the following and use port 8794 in its loopback endpoint.
 docker compose -f experiments/wayland-browser/deploy/compose.yml \
   up --build -d --wait cosmic-native
 ```
+
+To bundle the Grok Bot and Oh My Pi artwork along with the generated COSMIC
+icons, run `native/build-app.sh` with `SUBTRACT_DOCK_ICON_ORIGIN` set to the
+loopback URL of either running COSMIC apps profile.
 
 The full desktop disables XWayland and excludes its executable. Its stock
 COSMIC compositor package still declares the upstream dependency in package

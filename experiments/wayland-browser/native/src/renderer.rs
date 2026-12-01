@@ -44,7 +44,7 @@ pub(crate) struct Layer {
     bind_group: wgpu::BindGroup,
     texture: wgpu::Texture,
     geometry: wgpu::Buffer,
-    position: (i32, i32),
+    rectangle: (i32, i32, u32, u32),
 }
 
 pub(crate) struct WindowSurface {
@@ -122,9 +122,18 @@ impl Renderer {
         let mut configuration = surface
             .get_default_config(&self.adapter, size.width.max(1), size.height.max(1))
             .context("find a presentation format for the native window")?;
-        let formats = surface.get_capabilities(&self.adapter).formats;
-        if let Some(format) = formats.into_iter().find(wgpu::TextureFormat::is_srgb) {
+        let capabilities = surface.get_capabilities(&self.adapter);
+        if let Some(format) = capabilities
+            .formats
+            .into_iter()
+            .find(wgpu::TextureFormat::is_srgb)
+        {
             configuration.format = format;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(mode) = metal_transparency_mode(&capabilities.alpha_modes) {
+            configuration.alpha_mode = mode;
+            window.set_transparent(true);
         }
         let viewport = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("window logical extent"),
@@ -147,7 +156,7 @@ impl Renderer {
             &self.viewport_layout,
             configuration.format,
         );
-        let background = surface_background(window.theme());
+        let background = surface_background(window.theme(), configuration.alpha_mode);
         Ok(WindowSurface {
             window,
             surface,
@@ -170,7 +179,8 @@ impl Renderer {
             frame.reset,
             "region update arrived before a complete surface"
         );
-        let texture = self.new_texture(frame.width, frame.height)?;
+        let (width, height) = frame.raster_size();
+        let texture = self.new_texture(width, height)?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let geometry = self
             .device
@@ -201,7 +211,7 @@ impl Renderer {
             bind_group,
             texture,
             geometry,
-            position: (frame.x, frame.y),
+            rectangle: (frame.x, frame.y, frame.width, frame.height),
         };
         layer.write_regions(&self.queue, &frame.regions);
         Ok(layer)
@@ -271,16 +281,16 @@ impl Renderer {
 
 impl Layer {
     pub(crate) fn fits(&self, frame: &Frame) -> bool {
-        self.texture.width() == frame.width && self.texture.height() == frame.height
+        (self.texture.width(), self.texture.height()) == frame.raster_size()
     }
 
     pub(crate) fn update(&mut self, renderer: &Renderer, frame: &Frame) {
-        let position = (frame.x, frame.y);
-        if self.position != position {
+        let rectangle = (frame.x, frame.y, frame.width, frame.height);
+        if self.rectangle != rectangle {
             renderer
                 .queue
                 .write_buffer(&self.geometry, 0, geometry_bytes(frame).as_flattened());
-            self.position = position;
+            self.rectangle = rectangle;
         }
         self.write_regions(&renderer.queue, &frame.regions);
     }
@@ -324,7 +334,7 @@ fn geometry_bytes(frame: &Frame) -> [[u8; 4]; 4] {
 
 impl WindowSurface {
     pub(crate) fn set_theme(&mut self, theme: Theme) {
-        self.background = surface_background(Some(theme));
+        self.background = surface_background(Some(theme), self.configuration.alpha_mode);
     }
 
     pub(crate) fn draw<'a>(
@@ -433,7 +443,27 @@ impl WindowSurface {
     }
 }
 
-fn surface_background(theme: Option<Theme>) -> wgpu::Color {
+#[cfg(target_os = "macos")]
+fn metal_transparency_mode(modes: &[wgpu::CompositeAlphaMode]) -> Option<wgpu::CompositeAlphaMode> {
+    // Core Animation consumes premultiplied alpha. wgpu 30's Metal backend still
+    // advertises that CAMetalLayer mode as PostMultiplied (gfx-rs/wgpu#9922).
+    [
+        wgpu::CompositeAlphaMode::PreMultiplied,
+        wgpu::CompositeAlphaMode::PostMultiplied,
+    ]
+    .into_iter()
+    .find(|mode| modes.contains(mode))
+}
+
+fn surface_background(theme: Option<Theme>, mode: wgpu::CompositeAlphaMode) -> wgpu::Color {
+    if cfg!(target_os = "macos")
+        && matches!(
+            mode,
+            wgpu::CompositeAlphaMode::PreMultiplied | wgpu::CompositeAlphaMode::PostMultiplied
+        )
+    {
+        return wgpu::Color::TRANSPARENT;
+    }
     match theme {
         Some(Theme::Dark) => STONE,
         Some(Theme::Light) | None => PAPER,
@@ -542,6 +572,94 @@ mod tests {
             height: 3,
             depth_or_array_layers: 1,
         };
+        let pixels = render_pixels(&renderer, format, size, wgpu::Color::BLACK, |pass| {
+            layer.draw(pass, &pipeline, &viewport);
+        });
+        let foreground = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize + 2 * 4;
+        assert_eq!(&pixels[..4], &[0x10, 0x20, 0x30, 255]);
+        assert_eq!(
+            &pixels[foreground..foreground + 4],
+            &[0x34, 0x9b, 0xd5, 255]
+        );
+    }
+
+    #[test]
+    fn renders_retina_texels_with_premultiplied_composite_alpha() {
+        let renderer = Renderer::new().expect("initialize the renderer");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let pipeline = renderer.pipeline(format);
+        let viewport = renderer
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: [2.0_f32, 1.0].map(f32::to_ne_bytes).as_flattened(),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let viewport = renderer
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &renderer.viewport_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: viewport.as_entire_binding(),
+                }],
+            });
+        let rgba = [
+            [0, 255, 0, 255],
+            [255, 255, 255, 128],
+            [255, 0, 0, 0],
+            [0, 0, 255, 255],
+        ];
+        let layer = renderer
+            .layer(&Frame {
+                id: 1,
+                surface: 2,
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 1,
+                scale: 2,
+                popup: false,
+                reset: true,
+                regions: vec![Region {
+                    x: 0,
+                    y: 0,
+                    width: 4,
+                    height: 2,
+                    rgba: rgba.as_flattened().repeat(2),
+                }],
+            })
+            .expect("upload Retina pixels");
+        let size = wgpu::Extent3d {
+            width: 4,
+            height: 2,
+            depth_or_array_layers: 1,
+        };
+        let pixels = render_pixels(&renderer, format, size, wgpu::Color::TRANSPARENT, |pass| {
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &layer.bind_group, &[]);
+            pass.set_bind_group(1, &viewport, &[]);
+            pass.draw(0..4, 0..1);
+        });
+        let expected = [
+            [0, 255, 0, 255],
+            [128, 128, 128, 128],
+            [0, 0, 0, 0],
+            [0, 0, 255, 255],
+        ];
+        let second = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+        assert_eq!(&pixels[..16], expected.as_flattened());
+        assert_eq!(&pixels[second..second + 16], expected.as_flattened());
+    }
+
+    fn render_pixels(
+        renderer: &Renderer,
+        format: wgpu::TextureFormat,
+        size: wgpu::Extent3d,
+        background: wgpu::Color,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Vec<u8> {
         let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
@@ -568,13 +686,13 @@ mod tests {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(background),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            layer.draw(&mut pass, &pipeline, &viewport);
+            draw(&mut pass);
         }
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
@@ -604,12 +722,9 @@ mod tests {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("receive readback status")
             .expect("map texture readback");
-        let pixels = pixels.get_mapped_range().expect("read GPU-rendered pixels");
-        let foreground = row_stride as usize + 2 * 4;
-        assert_eq!(&pixels[..4], &[0x10, 0x20, 0x30, 255]);
-        assert_eq!(
-            &pixels[foreground..foreground + 4],
-            &[0x34, 0x9b, 0xd5, 255]
-        );
+        pixels
+            .get_mapped_range()
+            .expect("read GPU-rendered pixels")
+            .to_vec()
     }
 }

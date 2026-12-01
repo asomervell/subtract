@@ -12,8 +12,8 @@ function iconFor(window) {
   const key = (window.appId || '').toLowerCase();
   if (iconFiles.has(key)) return iconFiles.get(key);
   const title = (window.title || '').toLowerCase();
-  if (title.includes('grok bot')) return iconFiles.get('grok-bot');
-  if (title === 'oh my pi') return iconFiles.get('com.subtractos.ohmypi');
+  if (title.includes('grok bot')) return ['grok'];
+  if (title === 'oh my pi') return ['oh-my-pi'];
   if (title.includes('editor')) return ['editor'];
   if (title.includes('terminal')) return ['terminal'];
   return ['window'];
@@ -36,17 +36,14 @@ export function setDockIcon(button, window, theme, assetsAvailable) {
   const glyph = document.createElementNS(fallback.namespaceURI, 'use');
   glyph.setAttribute('href', `/icons.svg#${kind}`);
   fallback.append(glyph);
-  if (!url) {
-    button.replaceChildren(fallback);
-    return;
-  }
+  button.replaceChildren(fallback);
+  if (!url) return;
 
   const icon = new Image(36, 36);
   icon.className = 'dock-icon';
   icon.alt = '';
-  icon.addEventListener('error', () => {
-    if (icon.parentNode === button) icon.replaceWith(fallback);
+  icon.addEventListener('load', () => {
+    if (button.dataset.iconSource === source) button.replaceChildren(icon);
   }, { once: true });
   icon.src = url;
-  button.replaceChildren(icon);
 }

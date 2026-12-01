@@ -31,11 +31,19 @@ pub(crate) struct Frame {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    pub scale: u8,
     pub popup: bool,
     #[serde(skip)]
     pub tiles: Vec<Arc<Tile>>,
     #[serde(skip)]
     pub pixels: Arc<Vec<u8>>,
+}
+
+impl Frame {
+    pub fn raster_size(&self) -> (u32, u32) {
+        let scale = u32::from(self.scale);
+        (self.width as u32 * scale, self.height as u32 * scale)
+    }
 }
 
 #[derive(Debug)]

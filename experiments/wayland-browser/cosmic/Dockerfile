@@ -39,7 +39,7 @@ RUN --mount=type=bind,from=workspace-downloads,source=/artifacts/grok-bot.deb,ta
     && printf 'Package: cosmic-* libcosmic* xdg-desktop-portal-cosmic pop-fonts pop-icon-theme pop-sound-theme\nPin: release o=pop-os-release\nPin-Priority: 600\n\nPackage: *\nPin: release o=pop-os-release\nPin-Priority: 100\n' > /etc/apt/preferences.d/system76-cosmic \
     && apt-get update -qq \
     && apt-get install -y --no-install-recommends \
-        "cosmic-edit=$COSMIC_EDIT_VERSION" "cosmic-files=$COSMIC_FILES_VERSION" \
+        "cosmic-edit=$COSMIC_EDIT_VERSION" "cosmic-files=$COSMIC_FILES_VERSION" cosmic-icons \
         "cosmic-term=$COSMIC_TERM_VERSION" /tmp/grok-bot.deb dbus-daemon foot fonts-dejavu-core \
         fonts-inter fonts-jetbrains-mono git gsettings-desktop-schemas libegl-mesa0 \
         libgl1-mesa-dri libgles2 libglib2.0-bin nginx-light xdg-desktop-portal xdg-desktop-portal-gtk \
@@ -108,6 +108,7 @@ COPY --from=native-bridge /app/web /app/web
 COPY --from=workspace-toolkit /out/ /usr/bin/
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-smithay-apps.sh /usr/local/bin/subtract-cosmic-from-smithay
 ENV SUBTRACT_COSMIC_MODE=native \
+    SUBTRACT_RASTER_SCALE=2 \
     WAYLAND_BROWSER_LISTEN=0.0.0.0:8080 \
     WAYLAND_BROWSER_WEB=/app/web \
     WAYLAND_BROWSER_DEMO=/usr/local/bin/subtract-cosmic-from-smithay

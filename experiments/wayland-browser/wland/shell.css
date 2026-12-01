@@ -5,10 +5,12 @@
   --muted: #67655f;
   --rule: #d6d4cc;
   --selection: #e5e4de;
-  --glass: #fcfcfaed;
-  --dock-glass: #fcfcfa9c;
+  --glass: #fcfcfac7;
+  --dock-glass: #fcfcfa96;
+  --toolbar-glass: #fcfcfaac;
+  --glass-blur: blur(24px) saturate(1.2);
   --caption-height: 30px;
-  --caption-surface: #fcfcfa;
+  --caption-surface: #fcfcfac4;
   --caption-ink: #595852;
   --app-control-fill: #f8f8f8;
   --focus: #73716c;
@@ -26,9 +28,10 @@
   --muted: #9c9a95;
   --rule: #383633;
   --selection: #353430;
-  --glass: #232321ed;
-  --dock-glass: #232321c7;
-  --caption-surface: #232321;
+  --glass: #232321c2;
+  --dock-glass: #232321a8;
+  --toolbar-glass: #1a1a19aa;
+  --caption-surface: #232321b3;
   --caption-ink: #cbc9c1;
   --app-control-fill: #1c1c1c;
   --focus: #b0aea6;
@@ -54,7 +57,8 @@ body {
 .workspace-bar {
   min-height: 50px;
   border-color: var(--rule);
-  background: var(--surface);
+  background: var(--toolbar-glass);
+  backdrop-filter: var(--glass-blur);
 }
 
 .workspace-controls,
@@ -86,6 +90,10 @@ body {
   border-radius: 12px;
 }
 
+#desktop .wland-window[data-integrated-header][data-window-app-id^="com.system76.Cosmic"]:not([data-wland-fullscreen], [data-window-zoomed]) {
+  backdrop-filter: var(--glass-blur);
+}
+
 .application-control-cover {
   position: absolute;
   pointer-events: auto;
@@ -104,6 +112,7 @@ body {
   gap: 8px;
   border-radius: 11px 11px 0 0;
   background: var(--caption-surface);
+  backdrop-filter: var(--glass-blur);
   color: var(--caption-ink);
   box-shadow: 0 0 0 1px var(--shade);
   cursor: grab;
@@ -127,6 +136,7 @@ body {
   display: flex;
   block-size: var(--integrated-header-height);
   background: transparent;
+  backdrop-filter: none;
   box-shadow: none;
   pointer-events: none;
 }
@@ -217,7 +227,7 @@ body {
   border-radius: 16px;
   background: var(--dock-glass);
   box-shadow: inset 0 1px #fff2, 0 6px 22px var(--shade);
-  backdrop-filter: blur(24px) saturate(1.25);
+  backdrop-filter: var(--glass-blur);
 }
 
 #window-switcher[hidden] { display: none; }
@@ -295,6 +305,7 @@ body {
   border: 1px solid var(--rule);
   border-radius: 22px;
   background: var(--glass);
+  backdrop-filter: var(--glass-blur);
   box-shadow: 0 20px 64px var(--shade);
   color: var(--ink);
 }

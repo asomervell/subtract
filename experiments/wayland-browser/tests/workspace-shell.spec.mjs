@@ -4,6 +4,14 @@ const origin = process.env.SUBTRACT_WLAND_WORKSPACE_URL;
 
 test.use({ channel: 'chrome', viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 2 });
 
+
+function isRetinaCanvas(canvas) {
+  const { width, height } = canvas.getBoundingClientRect();
+  return width > 0 && height > 0 &&
+    Math.abs(canvas.width - width * devicePixelRatio) <= 1 &&
+    Math.abs(canvas.height - height * devicePixelRatio) <= 1;
+}
+
 test('the Wland workspace can focus, arrange, and restore live windows', async ({ page }) => {
   test.skip(!origin, 'Set SUBTRACT_WLAND_WORKSPACE_URL to a dedicated Wland session container.');
   const errors = [];
@@ -42,6 +50,7 @@ test('the Wland workspace can focus, arrange, and restore live windows', async (
   const editorPreview = overview.getByRole('button', { name: 'Focus Editor' });
   await expect(editorPreview).toBeVisible();
   await expect(overview.getByRole('button', { name: 'Focus Terminal' })).toBeVisible();
+  await expect.poll(() => editorPreview.locator('canvas').evaluate(isRetinaCanvas)).toBe(true);
   await expect.poll(() => editorPreview.locator('canvas').evaluate((canvas) => {
     const sample = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1);
     return sample.data[3] > 0;
@@ -145,7 +154,47 @@ test('the Wland window caption controls the remote application', async ({ page }
   await expect(terminal).toBeVisible();
 });
 
-test('the COSMIC workspace themes remote app pixels and loads application icons', async ({ page }) => {
+test('Wland converts premultiplied buffers once in WebGL and Canvas 2D', async ({ page }) => {
+  const source = origin || process.env.SUBTRACT_COSMIC_WORKSPACE_URL;
+  test.skip(!source, 'Set SUBTRACT_WLAND_WORKSPACE_URL or SUBTRACT_COSMIC_WORKSPACE_URL.');
+  await page.goto(source);
+  const cases = await page.evaluate(async () => {
+    const { makeGLPresenter, make2DPresenter } = await import('/vendor/wland/present.mjs');
+    const image = document.createElement('canvas');
+    image.width = image.height = 1;
+    image.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray([199, 100, 50, 128]), 1, 1), 0, 0);
+    const results = [];
+    for (const make of [makeGLPresenter, make2DPresenter]) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const presenter = make(canvas, console.error, () => {});
+      if (!presenter) throw new Error('Expected an active browser presenter.');
+      for (const [format, input, expected] of [
+        ['bgra', [25, 50, 100, 128], [199, 100, 50, 128]],
+        ['rgba', [100, 50, 25, 128], [199, 100, 50, 128]],
+        ['bgrx', [25, 50, 100, 0], [100, 50, 25, 255]],
+        ['gpu', [], [199, 100, 50, 128]],
+      ]) {
+        const pixels = new Uint8Array(input);
+        presenter.present({ format, pixels, image, width: 1, height: 1, stride: 4, damage: [0, 0, 1, 1] });
+        const output = [...presenter.readback().data];
+        results.push({ renderer: presenter.kind, format, output, expected, input, after: [...pixels] });
+      }
+      presenter.dispose();
+    }
+    return results;
+  });
+
+  for (const { renderer, format, output, expected, input, after } of cases) {
+    expect(after, `${renderer} modified ${format} input`).toEqual(input);
+    expect(output, `${renderer} returned wrong ${format} channels`).toHaveLength(4);
+    for (const [index, channel] of output.entries()) {
+      expect(Math.abs(channel - expected[index]), `${renderer} ${format} channel ${index}`).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
+test('the COSMIC workspace presents Retina app pixels, translucent chrome and application icons', async ({ page }) => {
   const cosmicOrigin = process.env.SUBTRACT_COSMIC_WORKSPACE_URL;
   test.skip(!cosmicOrigin, 'Set SUBTRACT_COSMIC_WORKSPACE_URL to a dedicated COSMIC apps container.');
   const errors = [];
@@ -156,6 +205,12 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
 
   const dock = page.getByRole('navigation', { name: 'Windows' });
   const appearance = page.getByRole('combobox', { name: 'Appearance' });
+  expect(await page.evaluate(() => devicePixelRatio)).toBe(2);
+  const workspaceBar = page.locator('.workspace-bar');
+  for (const shellSurface of [workspaceBar, dock]) {
+    await expect(shellSurface).toHaveCSS('backdrop-filter', /blur\(/);
+    await expect(shellSurface).toHaveCSS('background-color', /rgba\(/);
+  }
   const apps = [
     [/COSMIC Text Editor/, 'editor'],
     [/COSMIC Files/, 'files'],
@@ -167,7 +222,10 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
     const button = dock.getByRole('button', { name });
     await expect(button).toHaveAttribute('data-app-icon', kind);
     const icon = button.locator('img');
-    await expect.poll(async () => icon.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+    await expect(icon).toHaveAttribute('src', /^\/workspace-assets\/icons\//);
+    await expect.poll(() => icon.evaluate((image) => image.complete && image.naturalWidth > 0)).toBe(true);
+    const canvas = page.getByRole('group', { name }).locator('canvas').first();
+    await expect.poll(() => canvas.evaluate(isRetinaCanvas)).toBe(true);
   }
 
   const editorIcon = dock.getByRole('button', { name: /COSMIC Text Editor/ });
@@ -190,20 +248,51 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
       return (red + green + blue) / 3;
     }, capture.toString('base64'));
   };
-  const editorColor = () => averageContentColor(editor);
+  const colorOver = async (app, background) => {
+    await app.evaluate((front, color) => {
+      for (const window of document.querySelectorAll('[data-wland-window]')) {
+        window.style.visibility = window === front ? 'visible' : 'hidden';
+      }
+      document.body.style.background = color;
+    }, background);
+    try {
+      return await averageContentColor(app);
+    } finally {
+      await page.evaluate(() => {
+        for (const window of document.querySelectorAll('[data-wland-window]')) window.style.visibility = '';
+        document.body.style.background = '';
+      });
+    }
+  };
+  const editorColor = () => colorOver(editor, '#141413');
   const grokColor = () => averageContentColor(grok);
 
+  const terminalName = /COSMIC Terminal/;
+  const terminal = page.getByRole('group', { name: terminalName });
+  const terminalIcon = dock.getByRole('button', { name: terminalName });
+  const terminalColor = () => colorOver(terminal, '#000');
   await expect(appearance).toHaveValue('paper');
+  await terminalIcon.click();
+  await expect(terminal).toHaveCSS('backdrop-filter', /blur\(/);
+  await expect.poll(terminalColor, { timeout: 20_000 }).toBeGreaterThan(110);
+  const terminalPaper = await terminalColor();
+  expect(await colorOver(terminal, '#fff') - terminalPaper).toBeGreaterThan(8);
+
   await editorIcon.click();
-  await expect.poll(editorColor).toBeGreaterThan(180);
+  await expect.poll(editorColor).toBeGreaterThan(100);
+  const editorPaper = await editorColor();
   await grokIcon.click();
   await expect.poll(grokColor).toBeGreaterThan(180);
   await appearance.selectOption('stone');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'stone');
   await expect.poll(grokColor, { timeout: 15_000 }).toBeLessThan(95);
   await editorIcon.click();
-  await expect.poll(editorColor, { timeout: 20_000 }).toBeLessThan(95);
+  await expect.poll(editorColor, { timeout: 20_000 }).toBeLessThan(editorPaper - 35);
   await expect(editorIcon.locator('img')).toHaveAttribute('src', /\/dark\//);
+  await terminalIcon.click();
+  await expect.poll(terminalColor, { timeout: 20_000 }).toBeLessThan(terminalPaper - 35);
+  const terminalStone = await terminalColor();
+  expect(await colorOver(terminal, '#fff') - terminalStone).toBeGreaterThan(8);
 
   const windowKey = await editor.getAttribute('data-wland-window');
   const grokKey = await grok.getAttribute('data-wland-window');
@@ -212,7 +301,7 @@ test('the COSMIC workspace themes remote app pixels and loads application icons'
   await expect(editor).toHaveAttribute('data-wland-window', windowKey);
   await expect(grok).toHaveAttribute('data-wland-window', grokKey);
   await editorIcon.click();
-  await expect.poll(editorColor).toBeLessThan(95);
+  await expect.poll(editorColor).toBeLessThan(editorPaper - 35);
   await grokIcon.click();
   await expect.poll(grokColor).toBeLessThan(95);
   expect(errors).toEqual([]);
@@ -297,6 +386,7 @@ test('integrated app headers have one set of controls and keep their menus inter
   // Terms opens a genuine Electron context menu without starting sign-in.
   await page.mouse.click(box.x + box.width / 2 + 156, box.y + box.height - 42, { button: 'right' });
   await expect.poll(() => grok.locator('canvas').count()).toBeGreaterThan(1);
+  await expect.poll(() => grok.locator('canvas').last().evaluate(isRetinaCanvas)).toBe(true);
   await page.keyboard.press('Escape');
   await expect(grok.locator('canvas')).toHaveCount(1);
 
@@ -316,6 +406,7 @@ test('integrated app headers have one set of controls and keep their menus inter
     const count = await canvases.count();
     await page.mouse.click(frame.x + fileMenu + 80, frame.y + 20);
     await expect.poll(() => canvases.count()).toBeGreaterThan(count);
+    await expect.poll(() => canvases.last().evaluate(isRetinaCanvas)).toBe(true);
     await page.keyboard.press('Escape');
     await expect(canvases).toHaveCount(count);
   }
