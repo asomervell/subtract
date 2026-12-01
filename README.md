@@ -1,8 +1,8 @@
 # Subtract
 
-**A calm, minimal, pointer-first UX layer on top of Pop!\_OS 26.04 (COSMIC).**
+**A beautiful, clean palette for your desktop.**
 
-Subtract does not ask you to switch distros, maintain fragile shell patches, or learn a wall of tiling keybindings. It starts from a rock-solid **Pop!\_OS + COSMIC** foundation and *subtracts* visual noise, thick active borders, duplicate controls, and rough edges — packaged as a single, conflict-free `.deb` that you can undo in one command.
+Soft paper whites, deep stone grays, and clear typography across your windows, panels, and dock. Built for COSMIC.
 
 ---
 
@@ -107,14 +107,12 @@ Your original `~/.config/cosmic` is automatically backed up on first apply (`~/.
 
 ---
 
-## Why Subtract?
+## The palette
 
-Most desktop customization *adds* — more widgets, more extensions, more chrome, more competing accents. We wanted the opposite:
-
-- **Calm over spectacle:** Surfaces should stay quiet so your work carries the color.
-- **Pointer-first, not tiling-first:** Pop!\_OS COSMIC is fantastic engineering, but many people coming from macOS want floating windows, click-to-focus, visible minimize/maximize buttons, and natural trackpad gestures out of the box.
-- **Deterministic & maintainable:** Every COSMIC config, theme bundle, layout preset, and matte wallpaper is generated from a single source of truth ([`palette.json`](palette.json)) — no mystery dotfiles, no overwritten Pop!\_OS package files, zero `apt` conflicts.
-- **Reversible by design:** Layering via `/usr/share/subtract` + `XDG_DATA_DIRS` and backed-up user configs means trying Subtract carries zero risk.
+- **Paper:** soft whites with dark ink for a light desktop.
+- **Stone:** deep grays with pale text for a dark desktop.
+- **Typography:** Inter for the interface and JetBrains Mono for the terminal.
+- **Details:** translucent panels, rounded windows, and a compact floating dock.
 
 ---
 
