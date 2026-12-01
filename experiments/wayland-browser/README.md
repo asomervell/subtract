@@ -33,6 +33,36 @@ The prototype uses a single Wayland seat and gives input control to the most
 recent browser connection. Keep the published port on loopback. The WebSocket
 requires a matching loopback Origin, and SSH handles access for a remote host.
 
+## Run the native Mac client
+
+Keep the Linux container running. From the repository root on a Mac with Rust
+and the Xcode command-line tools, build and open the app bundle:
+
+```sh
+./experiments/wayland-browser/native/build-app.sh
+open 'experiments/wayland-browser/native/target/Subtract Workspace.app'
+```
+
+The app defaults to `http://127.0.0.1:8787`. If your SSH tunnel uses a
+different local port, pass it when opening the app:
+
+```sh
+open 'experiments/wayland-browser/native/target/Subtract Workspace.app' \
+  --args --endpoint http://127.0.0.1:9876
+```
+
+Notes and Reference open as separate AppKit windows. Drag their title bars
+independently. Open **Menu** in Notes and choose **Add one**, then quit with
+Command–Q and reopen the app. The same Wayland processes supply their current
+counters, and the Mac restores the positions saved at quit. Either frontend can
+view the running session. The most recent connection controls the seat.
+
+For runtime checks, pass the app's executable to
+`experiments/wayland-browser/native/tests/verify-runtime.sh`. The script checks
+AppKit and Metal linkage, reports the running Linux process IDs, and checks the
+container for X11 and XWayland. Run it before and after a client restart to
+compare the Linux process IDs.
+
 ## Verify
 
 With the container running, use Node.js and an installed Chrome on macOS:
@@ -61,7 +91,7 @@ applications and a fixed-size presentation. A compositor restart ends the
 running session. This experiment does not measure application rendering on the
 Mac GPU, network latency, or Retina throughput.
 
-A native macOS client could use the same snapshots, images, and input messages.
-It would present each toplevel in an AppKit window, draw with Metal or wgpu, and
-keep popups attached to their parent window. Smithay and the Linux Wayland
-socket would stay in the container.
+The native client uses the same snapshots, images, and input messages. It puts
+each toplevel in its own AppKit window and uses wgpu's Metal backend to draw
+its content and popup layers. This prototype clips popups to their parent
+window's content and presents the demo at a fixed logical size.

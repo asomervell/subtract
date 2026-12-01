@@ -20,6 +20,8 @@ Apache-licensed.
 | AML 1.0.0 | ISC | [Source](https://github.com/any1/aml/tree/v1.0.0), [copyright and license](LICENSES/AML-ISC.txt). Built into the optional private VNC runtime. |
 | Smithay 0.7.0 | MIT | [Source and license](https://github.com/Smithay/smithay/tree/v0.7.0). The Wayland browser prototype uses its compositor library with the Pixman renderer. |
 | font8x8 0.3.1 | MIT | [Source and license](https://docs.rs/crate/font8x8/0.3.1/source/LICENSE). The Wayland demo apps draw text with its bitmap glyphs. |
+| wgpu 30.0.2 | MIT OR Apache-2.0 | [Source and licenses](https://github.com/gfx-rs/wgpu/tree/v30.0.2). The native Mac client uses its Metal backend. |
+| winit 0.30.13 | Apache-2.0 | [Source and license](https://github.com/rust-windowing/winit/tree/v0.30.13). The native Mac client uses its AppKit window and event APIs. |
 
 These entries describe the directly integrated components, not an exhaustive
 license inventory of every transitive Rust dependency or Ubuntu package.
