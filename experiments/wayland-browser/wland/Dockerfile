@@ -44,7 +44,7 @@ COPY --from=wland-assets /assets/wlandr /usr/local/bin/
 COPY --from=wland-assets /assets/web /app/web/vendor/wland/
 COPY --from=editor /src/demo/target/release/wayland-demo /usr/local/bin/
 COPY web/desktop.css /app/web/desktop.css
-COPY wland/index.html wland/shell.css wland/*.js /app/web/
+COPY wland/index.html wland/shell.css wland/icons.svg wland/*.js /app/web/
 COPY --chmod=755 wland/session.sh /usr/local/bin/subtract-wland-session
 ENV LANG=C.UTF-8 \
     SUBTRACT_EDITOR_FILE=/workspace/notes.md

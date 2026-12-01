@@ -8,6 +8,7 @@ use smithay::{
     },
     utils::{Logical, Point, SERIAL_COUNTER},
 };
+use wayland_browser::appearance;
 
 use crate::{
     compositor::Desktop,
@@ -48,6 +49,12 @@ impl BrowserSeat {
     fn input(&mut self, desktop: &mut Desktop, input: Input, time: u32) {
         match input {
             Input::DismissPopups => desktop.close_popups(),
+            Input::CloseWindow { id } => desktop.close_window(id),
+            Input::ColorScheme { scheme } => {
+                if let Err(error) = appearance::apply(scheme) {
+                    eprintln!("Set Linux appearance: {error}");
+                }
+            }
             Input::Focus { id } if desktop.window_surface(id).is_some() => {
                 self.focus(desktop, id, time)
             }

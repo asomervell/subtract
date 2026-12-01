@@ -1,14 +1,21 @@
 #!/bin/bash
 set -euo pipefail
 
+if [[ -z ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+    exec dbus-run-session -- "$0" "$@"
+fi
+
 ready=/tmp/subtract-cosmic-ready
 rm -f "$ready"
 export XDG_RUNTIME_DIR
 XDG_RUNTIME_DIR=$(mktemp -d /tmp/subtract-cosmic.XXXXXX)
+export SUBTRACT_SESSION_RUNTIME_DIR="$XDG_RUNTIME_DIR"
 export LANG=C.UTF-8
 export XDG_CURRENT_DESKTOP=COSMIC XDG_SESSION_DESKTOP=COSMIC XDG_SESSION_TYPE=wayland
 export XDG_DATA_DIRS="/usr/share/subtract:/usr/local/share:/usr/share"
 export XDG_CONFIG_HOME=/workspace/.config
+export SUBTRACT_COLOR_SCHEME_FILE="$XDG_CONFIG_HOME/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+export SUBTRACT_SERVER_DECORATIONS=1
 export WINIT_UNIX_BACKEND=wayland GDK_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export COSMIC_DISABLE_XWAYLAND=1
 export ICED_BACKEND=tiny-skia WGPU_BACKEND=gl LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
@@ -21,11 +28,22 @@ if [[ ! -d "$XDG_CONFIG_HOME/cosmic" ]]; then
         /usr/local/libexec/subtract-disable-remote-blur
     fi
 fi
+dbus-update-activation-environment HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+if command -v gsettings >/dev/null; then
+    color_scheme=prefer-light
+    if [[ $(cat "$SUBTRACT_COLOR_SCHEME_FILE") == true ]]; then
+        color_scheme=prefer-dark
+    fi
+    gsettings set org.gnome.desktop.interface color-scheme "$color_scheme"
+    export SUBTRACT_SYNC_GTK_SCHEME=1
+fi
 
 relay=
 components=
+appearance=
+proxy=
 cleanup() {
-    for pid in "$components" "$relay"; do
+    for pid in "$components" "$proxy" "$appearance" "$relay"; do
         if [[ -n "$pid" ]]; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -38,7 +56,7 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM
 
 if [[ "$SUBTRACT_COSMIC_MODE" == native ]]; then
-    dbus-run-session -- /usr/local/bin/wayland-browser &
+    /usr/local/bin/wayland-browser &
     relay=$!
     wait "$relay"
     exit
@@ -55,7 +73,7 @@ case "$SUBTRACT_COSMIC_MODE" in
         ;;
     *) printf '%s\n' 'Unknown COSMIC workspace mode.' >&2; exit 1 ;;
 esac
-wlandr --profile session --xwayland off --host 0.0.0.0 --port 8080 \
+wlandr --profile session --xwayland off --host 127.0.0.1 --port 8081 \
     --display wayland-0 --web-root /app/web "${options[@]}" &
 relay=$!
 for ((attempt = 0; attempt < 100; attempt++)); do
@@ -67,7 +85,12 @@ if [[ ! -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
     printf '%s\n' 'Wland did not open its Wayland socket.' >&2
     exit 1
 fi
+dbus-update-activation-environment WAYLAND_DISPLAY
 
-dbus-run-session -- /usr/local/bin/subtract-cosmic-components "$ready" &
+/usr/local/bin/subtract-appearance &
+appearance=$!
+nginx -c /etc/subtract/appearance-proxy.conf -g 'daemon off;' &
+proxy=$!
+/usr/local/bin/subtract-cosmic-components "$ready" &
 components=$!
-wait -n "$relay" "$components"
+wait -n "$relay" "$components" "$appearance" "$proxy"

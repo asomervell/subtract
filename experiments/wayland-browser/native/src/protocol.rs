@@ -17,18 +17,31 @@ const MAX_REGIONS: usize = (MAX_SURFACE_SIZE / REGION_SIZE).pow(2) as usize;
 
 #[derive(Debug)]
 pub(crate) enum Update {
-    State { windows: Vec<Window> },
+    State {
+        windows: Vec<Window>,
+        native_close: bool,
+    },
     Frame(Frame),
     Scene(SceneUpdate),
-    RemoveSurface { id: u32, surface: u32 },
-    ClipboardText { text: String },
-    MoveWindow { id: u32 },
+    RemoveSurface {
+        id: u32,
+        surface: u32,
+    },
+    ClipboardText {
+        text: String,
+    },
+    MoveWindow {
+        id: u32,
+    },
 }
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Window {
     pub(crate) id: u32,
     pub(crate) title: String,
+    #[cfg(any(target_os = "macos", test))]
+    #[serde(default)]
+    pub(crate) app_id: Option<String>,
     pub(crate) width: u32,
     pub(crate) height: u32,
     #[serde(default)]
@@ -71,6 +84,13 @@ pub(crate) struct Region {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Input {
     DismissPopups,
+    CloseWindow {
+        id: u32,
+    },
+    #[cfg(any(target_os = "macos", test))]
+    ColorScheme {
+        scheme: ColorScheme,
+    },
     #[cfg(target_os = "macos")]
     Focus {
         id: u32,
@@ -108,15 +128,34 @@ pub(crate) enum Input {
     },
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ColorScheme {
+    Light,
+    Dark,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum WireUpdate {
-    State { windows: Vec<Window> },
+    State {
+        windows: Vec<Window>,
+        #[serde(default)]
+        native_close: bool,
+    },
     Frame(WireFrame),
     Scene(SceneUpdate),
-    RemoveSurface { id: u32, surface: u32 },
-    ClipboardText { text: String },
-    MoveWindow { id: u32 },
+    RemoveSurface {
+        id: u32,
+        surface: u32,
+    },
+    ClipboardText {
+        text: String,
+    },
+    MoveWindow {
+        id: u32,
+    },
 }
 
 #[derive(Deserialize)]
@@ -133,12 +172,18 @@ struct WireFrame {
 
 pub(crate) fn decode_update(message: &str) -> Result<Update> {
     match serde_json::from_str(message).context("parse Smithay session update")? {
-        WireUpdate::State { windows } => {
+        WireUpdate::State {
+            windows,
+            native_close,
+        } => {
             ensure!(windows.len() <= MAX_WINDOWS, "too many remote windows");
             for window in &windows {
                 validate_size(window.width, window.height)?;
             }
-            Ok(Update::State { windows })
+            Ok(Update::State {
+                windows,
+                native_close,
+            })
         }
         WireUpdate::Frame(frame) => Ok(Update::Frame(decode_legacy_frame(frame)?)),
         WireUpdate::Scene(update) => {
@@ -471,11 +516,50 @@ mod tests {
             r#"{"type":"state","windows":[{"id":1,"title":"Notes","width":360,"height":220}]}"#,
         )
         .expect("accept a snapshot from an older server");
-        let Update::State { windows } = update else {
+        let Update::State {
+            windows,
+            native_close,
+        } = update
+        else {
             panic!("expected a window snapshot, got {update:?}");
         };
         assert!(!windows[0].client_decorated);
         assert!(!windows[0].resizable);
+        assert_eq!(windows[0].app_id, None);
+        assert!(!native_close);
+    }
+
+    #[test]
+    fn decodes_native_close_capability_and_app_identity() {
+        let update = decode_update(
+            r#"{"type":"state","native_close":true,"windows":[{"id":3,"title":"New terminal","app_id":"com.system76.CosmicTerm","width":760,"height":492}]}"#,
+        ).expect("accept window identity from a current server");
+        let Update::State {
+            windows,
+            native_close,
+        } = update
+        else {
+            panic!("expected a window snapshot, got {update:?}");
+        };
+        assert_eq!(
+            windows[0].app_id.as_deref(),
+            Some("com.system76.CosmicTerm")
+        );
+        assert!(native_close);
+    }
+
+    #[test]
+    fn serializes_macos_appearance_and_window_close() {
+        for (scheme, expected) in [(ColorScheme::Light, "light"), (ColorScheme::Dark, "dark")] {
+            assert_eq!(
+                serde_json::to_value(Input::ColorScheme { scheme }).expect("serialize appearance"),
+                json!({ "type": "color_scheme", "scheme": expected })
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(Input::CloseWindow { id: 7 }).expect("serialize close"),
+            json!({ "type": "close_window", "id": 7 })
+        );
     }
 
     #[test]

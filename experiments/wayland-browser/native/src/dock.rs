@@ -1,8 +1,12 @@
-//! Let AppKit manage the workspace's Window menu and system Dock window list.
+//! AppKit workspace window switching.
+
+mod panel;
+
+pub(crate) use panel::{Dock, DockWindow};
 
 use anyhow::{Context, Result, bail};
 use objc2::{rc::Retained, sel};
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView, NSWindow};
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSView, NSWindow, NSWindowTitleVisibility};
 use objc2_foundation::{MainThreadMarker, ns_string};
 use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
@@ -81,6 +85,24 @@ impl WindowMenuEntry {
             self.window.setExcludedFromWindowsMenu(false);
             application.changeWindowsItem_title_filename(&self.window, &self.window.title(), false);
         }
+    }
+
+    pub(crate) fn show_title(&self, show: bool) {
+        self.window.setTitleVisibility(if show {
+            NSWindowTitleVisibility::NSWindowTitleVisible
+        } else {
+            NSWindowTitleVisibility::NSWindowTitleHidden
+        });
+    }
+
+    pub(crate) fn activate(&self) {
+        // SAFETY: The retained NSWindow is live on the AppKit thread.
+        unsafe {
+            if self.window.isMiniaturized() {
+                self.window.deminiaturize(None);
+            }
+        }
+        self.window.makeKeyAndOrderFront(None);
     }
 }
 

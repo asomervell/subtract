@@ -21,8 +21,30 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5.3"
-objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSMenu", "NSMenuItem", "NSPasteboard", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSString", "NSThread"] }
+objc2-app-kit = { version = "0.2.2", features = [
+    "NSAccessibilityProtocols",
+    "NSApplication",
+    "NSButton",
+    "NSCell",
+    "NSColor",
+    "NSControl",
+    "NSGraphics",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSPasteboard",
+    "NSResponder",
+    "NSScreen",
+    "NSScrollView",
+    "NSScroller",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSObject", "NSString", "NSThread"] }
+objc2-quartz-core = { version = "0.2.2", features = ["CALayer"] }
 wgpu = { version = "30", default-features = false, features = ["metal"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

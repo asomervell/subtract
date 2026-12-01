@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Oh My Pi
+Comment=Coding agent
+Icon=com.subtractos.OhMyPi
+Exec=/usr/local/bin/subtract-oh-my-pi
+Terminal=false
+Categories=Development;

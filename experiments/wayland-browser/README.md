@@ -208,12 +208,20 @@ ssh -N -L 8791:127.0.0.1:8791 -L 8787:127.0.0.1:8787 user@linux-host
 ```
 
 The optional `cosmic` profile opens the official COSMIC Text Editor, Files,
-and Terminal as separate windows in the Subtract browser shell on port 8792.
+Terminal, Grok Bot, and Oh My Pi as separate windows in the Subtract browser
+shell on port 8792.
 The `cosmic-desktop` profile on port 8793 runs the full upstream COSMIC session
 and presents its desktop in the browser. The `cosmic-native` profile serves
-the three official apps as separate windows through the native protocol on
-port 8794. These profiles install the existing Subtract theme configuration in
-Linux. For example, to start just the official apps for the native client,
+the same apps as separate windows through the native protocol on port 8794.
+The browser’s Paper and Stone selector updates the Linux session theme, and the
+native Mac client sends the system appearance to its own session. COSMIC apps
+apply that setting to their content, and the Linux Settings portal supplies it
+to Electron apps such as Grok Bot. Each client draws its own frosted dock with
+app icons and provides left-side window controls.
+
+Grok Bot starts at its official welcome screen. Oh My Pi runs in a Wayland
+terminal and opens its interactive interface without model credentials. For
+example, to start the apps for the native client,
 run the following and use port 8794 in its loopback endpoint.
 
 ```sh

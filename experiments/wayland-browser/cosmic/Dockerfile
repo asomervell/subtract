@@ -7,14 +7,27 @@ WORKDIR /src
 COPY palette.json ./
 COPY assets/wallpapers ./assets/wallpapers
 COPY scripts/build_configs.py scripts/build_branding.py scripts/build_icons.py ./scripts/
-RUN python3 scripts/build_configs.py
+RUN python3 scripts/build_configs.py \
+    && mkdir -p /workspace-assets/icons/light /workspace-assets/icons/dark /workspace-assets/wallpapers \
+    && for application in CosmicEdit CosmicFiles CosmicTerm; do \
+        cp -L "generated/icons/Subtract-Glass-Light/scalable/apps/com.system76.$application.svg" /workspace-assets/icons/light/; \
+        cp -L "generated/icons/Subtract-Glass-Dark/scalable/apps/com.system76.$application.svg" /workspace-assets/icons/dark/; \
+    done \
+    && cp generated/wallpapers/foggy-light.jpg generated/wallpapers/foggy-dark.jpg /workspace-assets/wallpapers/
+
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS workspace-downloads
+ARG TARGETARCH
+RUN apt-get update -qq && apt-get install -y --no-install-recommends ca-certificates curl
+COPY --chmod=755 experiments/wayland-browser/cosmic/download-apps.sh /usr/local/bin/subtract-download-apps
+RUN /usr/local/bin/subtract-download-apps "$TARGETARCH" /artifacts
 
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 ARG DEBIAN_FRONTEND=noninteractive
 ARG COSMIC_EDIT_VERSION=1.12.0~1795556220~26.04~a741508
 ARG COSMIC_FILES_VERSION=1.12.0~1795554510~26.04~f120c0c
 ARG COSMIC_TERM_VERSION=1.12.0~1795559760~26.04~92b3fb5
-RUN apt-get update -qq \
+RUN --mount=type=bind,from=workspace-downloads,source=/artifacts/grok-bot.deb,target=/tmp/grok-bot.deb,readonly \
+    apt-get update -qq \
     && apt-get install -y --no-install-recommends ca-certificates curl gpg \
     && curl -fsSL 'https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x204DD8AEC33A7AFF' -o /tmp/system76-key \
     && fingerprints="$(gpg --show-keys --with-colons /tmp/system76-key | awk -F: '$1 == "pub" { primary = 1; next }; $1 == "fpr" && primary { print $10; primary = 0 }')" \
@@ -26,20 +39,36 @@ RUN apt-get update -qq \
     && apt-get update -qq \
     && apt-get install -y --no-install-recommends \
         "cosmic-edit=$COSMIC_EDIT_VERSION" "cosmic-files=$COSMIC_FILES_VERSION" \
-        "cosmic-term=$COSMIC_TERM_VERSION" dbus-daemon fonts-dejavu-core fonts-inter \
-        fonts-jetbrains-mono libegl-mesa0 libgl1-mesa-dri libgles2 \
+        "cosmic-term=$COSMIC_TERM_VERSION" /tmp/grok-bot.deb dbus-daemon foot fonts-dejavu-core \
+        fonts-inter fonts-jetbrains-mono git gsettings-desktop-schemas libegl-mesa0 \
+        libgl1-mesa-dri libgles2 libglib2.0-bin nginx-light xdg-desktop-portal xdg-desktop-portal-gtk \
     && apt-get purge -y gpg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --user-group --shell /bin/bash --uid 10001 workspace \
     && install -d -o workspace -g workspace /workspace \
+    && ln -s /workspace/.config/omp /home/workspace/.omp \
+    && sed -i 's|^Exec=grok-bot |Exec=/usr/local/bin/subtract-grok-bot |' /usr/share/applications/grok-bot.desktop \
+    && install -D -m 644 /usr/share/icons/hicolor/128x128/apps/grok-bot.png /app/web/workspace-assets/icons/grok-bot.png \
+    && ! command -v Xorg \
     && ! command -v Xwayland
 COPY --from=theme /src/generated/cosmic /usr/share/subtract/cosmic
 COPY --from=theme /src/generated/wallpapers /usr/share/backgrounds/subtract
 COPY --from=theme /src/generated/icons /usr/share/icons
 COPY --from=theme /src/generated/applications /usr/share/subtract/applications
+COPY --from=theme /workspace-assets /app/web/workspace-assets
+COPY --from=workspace-downloads /artifacts/omp /usr/local/bin/omp
+COPY --from=workspace-downloads /artifacts/oh-my-pi.svg /app/web/workspace-assets/icons/oh-my-pi.svg
+COPY --from=workspace-downloads /artifacts/oh-my-pi.svg /usr/share/icons/hicolor/scalable/apps/com.subtractos.OhMyPi.svg
+COPY --from=workspace-downloads /artifacts/oh-my-pi-license /usr/share/doc/oh-my-pi/copyright
+COPY --from=native-bridge /usr/local/bin/subtract-appearance /usr/local/bin/
+COPY experiments/wayland-browser/cosmic/appearance-proxy.conf /etc/subtract/appearance-proxy.conf
+COPY experiments/wayland-browser/cosmic/cosmic-portals.conf /etc/xdg/xdg-desktop-portal/cosmic-portals.conf
+COPY experiments/wayland-browser/cosmic/com.subtractos.OhMyPi.desktop /usr/share/applications/
 COPY --chmod=755 experiments/wayland-browser/cosmic/session.sh /usr/local/bin/subtract-cosmic-session
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-components.sh /usr/local/bin/subtract-cosmic-components
 COPY --chmod=755 experiments/wayland-browser/cosmic/health.sh /usr/local/bin/subtract-cosmic-health
+COPY --chmod=755 experiments/wayland-browser/cosmic/start-grok-bot.sh /usr/local/bin/subtract-grok-bot
+COPY --chmod=755 experiments/wayland-browser/cosmic/start-oh-my-pi.sh /usr/local/bin/subtract-oh-my-pi
 ENV HOME=/home/workspace SUBTRACT_COSMIC_MODE=apps
 USER 10001:10001
 WORKDIR /workspace

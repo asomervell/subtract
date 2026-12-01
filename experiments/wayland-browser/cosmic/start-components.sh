@@ -51,6 +51,8 @@ fi
 launch cosmic-edit /workspace/notes.md
 launch cosmic-files /workspace
 launch cosmic-term --working-directory=/workspace
+launch /usr/local/bin/subtract-grok-bot
+launch /usr/local/bin/subtract-oh-my-pi
 
 printf '%s\n' "$socket" > "$ready"
 if [[ "$SUBTRACT_COSMIC_MODE" == desktop ]]; then

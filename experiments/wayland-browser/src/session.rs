@@ -2,11 +2,13 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use subtract_scene::Scene;
+use wayland_browser::appearance::ColorScheme;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Window {
     pub id: u32,
     pub title: String,
+    pub app_id: Option<String>,
     pub width: i32,
     pub height: i32,
     pub client_decorated: bool,
@@ -70,6 +72,7 @@ pub(crate) struct WindowMove {
 pub(crate) enum Update<'a> {
     State {
         windows: &'a [Window],
+        native_close: bool,
     },
     Frame {
         #[serde(flatten)]
@@ -98,6 +101,12 @@ pub(crate) enum Update<'a> {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum Input {
     DismissPopups,
+    CloseWindow {
+        id: u32,
+    },
+    ColorScheme {
+        scheme: ColorScheme,
+    },
     Focus {
         id: u32,
     },

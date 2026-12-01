@@ -1,5 +1,8 @@
 import { createWland } from '/vendor/wland/client.mjs';
 import { createWorkspaceLayout } from '/workspace-layout.js';
+import { bindAppearance } from '/workspace-appearance.js';
+import { setDockIcon } from '/workspace-icons.js';
+import { createWindowChrome } from '/window-chrome.js';
 
 const desktop = document.getElementById('desktop');
 const switcher = document.getElementById('window-switcher');
@@ -13,6 +16,7 @@ const emptyOverview = document.getElementById('overview-empty');
 const layoutChoices = document.querySelectorAll('[data-layout-choice]');
 const buttons = new Map();
 const cards = new Map();
+const captions = new WeakMap();
 let desktopSession;
 let layoutController;
 let synced = false;
@@ -37,12 +41,7 @@ function writeSetting(key, value) {
 }
 
 let layout = readSetting('layout', ['floating', 'tiled']);
-themeMenu.value = readSetting('theme', ['paper', 'stone']);
-document.documentElement.dataset.theme = themeMenu.value;
-themeMenu.addEventListener('change', () => {
-  document.documentElement.dataset.theme = themeMenu.value;
-  writeSetting('theme', themeMenu.value);
-});
+const appearance = bindAppearance(themeMenu, updateSwitcher);
 
 function updateLayoutControls() {
   document.documentElement.dataset.layout = layout;
@@ -183,22 +182,42 @@ function updateSwitcher() {
     let button = buttons.get(window.key);
     if (!button) {
       button = document.createElement('button');
-      button.className = 'shell-button';
+      button.className = 'dock-button';
       button.type = 'button';
       button.addEventListener('click', () => focusWindow(window.key));
       buttons.set(window.key, button);
       switcher.append(button);
     }
     const title = window.title || window.appId || 'Window';
-    button.textContent = title;
+    button.setAttribute('aria-label', title);
     button.setAttribute('aria-pressed', String(window.focused));
-    const element = views.get(window.key)?.element;
-    element?.setAttribute('role', 'group');
-    element?.setAttribute('aria-label', title);
+    button.title = title;
+    button.toggleAttribute('data-minimized', window.minimized);
+    setDockIcon(button, window, themeMenu.value, 'workspaceAssets' in document.documentElement.dataset);
+    const view = views.get(window.key);
+    if (view) updateWindowChrome(window, view, title);
   }
   switcher.hidden = windows.length === 0;
   if (overview.open) updateOverview(windows, views);
   layoutController?.schedule();
+}
+
+function updateWindowChrome(window, { conn, element, surface }, title) {
+  const key = window.key;
+  let update = captions.get(element);
+  if (!update) {
+    update = createWindowChrome(
+      element,
+      desktop,
+      () => windowByKey(key),
+      (left, top) => desktopSession.engine.setWindowPosition(conn, surface, left, top),
+      () => layout === 'floating',
+    );
+    captions.set(element, update);
+    element.setAttribute('role', 'group');
+  }
+  element.setAttribute('aria-label', title);
+  update(window, title);
 }
 
 function toggleOverview() {
@@ -226,6 +245,7 @@ function onSessionEvent(event) {
     synced = true;
     setStatus('connected', 'Connected');
     layoutController?.synced();
+    appearance.synced();
     updateSwitcher();
   } else if (event.type === 'close') {
     if (overview.open) overview.close();
@@ -242,6 +262,7 @@ try {
     container: desktop,
     onWindowsChange: updateSwitcher,
     onEvent: onSessionEvent,
+    decorations: 'server',
     interactive: () => layout === 'tiled',
   });
   layoutController = createWorkspaceLayout(desktopSession, desktop, switcher, () => layout);

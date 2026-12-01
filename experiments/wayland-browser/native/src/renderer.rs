@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use wgpu::{CurrentSurfaceTexture, util::DeviceExt};
-use winit::window::Window;
+use winit::window::{Theme, Window};
 
 use crate::protocol::{Frame, Region};
 use crate::scene::{self, SceneLayer};
@@ -13,6 +13,20 @@ use crate::scene::{self, SceneLayer};
 const BACKEND: (wgpu::Backends, wgpu::Backend) = (wgpu::Backends::METAL, wgpu::Backend::Metal);
 #[cfg(target_os = "linux")]
 const BACKEND: (wgpu::Backends, wgpu::Backend) = (wgpu::Backends::VULKAN, wgpu::Backend::Vulkan);
+
+const PAPER: wgpu::Color = wgpu::Color {
+    r: 0.93,
+    g: 0.92,
+    b: 0.89,
+    a: 1.0,
+};
+// Linear sRGB values for the Stone surface color #1a1a19.
+const STONE: wgpu::Color = wgpu::Color {
+    r: 0.010_329_823,
+    g: 0.010_329_823,
+    b: 0.009_721_217,
+    a: 1.0,
+};
 
 pub(crate) struct Renderer {
     instance: wgpu::Instance,
@@ -42,6 +56,7 @@ pub(crate) struct WindowSurface {
     scene_pipeline: wgpu::RenderPipeline,
     viewport: wgpu::Buffer,
     viewport_group: wgpu::BindGroup,
+    background: wgpu::Color,
 }
 
 impl Renderer {
@@ -132,6 +147,7 @@ impl Renderer {
             &self.viewport_layout,
             configuration.format,
         );
+        let background = surface_background(window.theme());
         Ok(WindowSurface {
             window,
             surface,
@@ -141,6 +157,7 @@ impl Renderer {
             scene_pipeline,
             viewport,
             viewport_group,
+            background,
         })
     }
 
@@ -306,6 +323,10 @@ fn geometry_bytes(frame: &Frame) -> [[u8; 4]; 4] {
 }
 
 impl WindowSurface {
+    pub(crate) fn set_theme(&mut self, theme: Theme) {
+        self.background = surface_background(Some(theme));
+    }
+
     pub(crate) fn draw<'a>(
         &mut self,
         renderer: &Renderer,
@@ -390,12 +411,7 @@ impl WindowSurface {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.93,
-                            g: 0.92,
-                            b: 0.89,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(self.background),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -414,6 +430,13 @@ impl WindowSurface {
         self.window.pre_present_notify();
         renderer.queue.submit([encoder.finish()]);
         renderer.queue.present(frame);
+    }
+}
+
+fn surface_background(theme: Option<Theme>) -> wgpu::Color {
+    match theme {
+        Some(Theme::Dark) => STONE,
+        Some(Theme::Light) | None => PAPER,
     }
 }
 

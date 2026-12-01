@@ -50,6 +50,8 @@ pub(crate) enum Event {
         applied: oneshot::Sender<()>,
     },
     Disconnected(String),
+    #[cfg(target_os = "macos")]
+    ActivateWindow(u32),
 }
 
 #[derive(Debug)]

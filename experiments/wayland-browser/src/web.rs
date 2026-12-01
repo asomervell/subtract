@@ -177,6 +177,7 @@ async fn send_changes(
             socket,
             Update::State {
                 windows: &next.windows,
+                native_close: true,
             },
         )
         .await?;

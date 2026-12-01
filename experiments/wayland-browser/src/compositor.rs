@@ -74,6 +74,7 @@ pub(crate) struct Desktop {
     dirty: HashSet<ObjectId>,
     layout_changed: bool,
     scene_only: bool,
+    server_decorations: bool,
     next_id: u32,
 }
 
@@ -183,6 +184,10 @@ impl XdgShellHandler for Desktop {
         self.layout_changed = true;
     }
 
+    fn app_id_changed(&mut self, _: ToplevelSurface) {
+        self.layout_changed = true;
+    }
+
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
         self.windows
             .retain(|_, item| item.wl_surface() != toplevel.wl_surface());
@@ -202,6 +207,11 @@ impl XdgDecorationHandler for Desktop {
     }
 
     fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
+        let mode = if self.server_decorations {
+            DecorationMode::ServerSide
+        } else {
+            mode
+        };
         configure_decoration(toplevel, mode);
     }
 
@@ -286,8 +296,16 @@ impl Desktop {
             dirty: HashSet::new(),
             layout_changed: false,
             scene_only,
+            server_decorations: env::var_os("SUBTRACT_SERVER_DECORATIONS")
+                .is_some_and(|value| value == "1"),
             next_id: 1,
         })
+    }
+
+    pub(crate) fn close_window(&self, id: u32) {
+        if let Some(window) = self.windows.get(&id) {
+            window.send_close();
+        }
     }
 
     pub(crate) fn set_native_controller(&mut self, controller: Option<u64>) {
@@ -481,15 +499,21 @@ fn client_decorated(window: &ToplevelSurface) -> bool {
     }
 }
 
-fn title(surface: &WlSurface) -> String {
+fn window_identity(surface: &WlSurface) -> (String, Option<String>) {
     with_states(surface, |states| {
-        states
+        let data = states
             .data_map
             .get::<XdgToplevelSurfaceData>()
-            .and_then(|data| data.lock().ok())
+            .and_then(|data| data.lock().ok());
+        let title = data
+            .as_ref()
             .and_then(|data| data.title.clone())
             .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| "Wayland app".into())
+            .unwrap_or_else(|| "Wayland app".into());
+        let app_id = data
+            .and_then(|data| data.app_id.clone())
+            .filter(|id| !id.is_empty() && id.len() <= 256);
+        (title, app_id)
     })
 }
 

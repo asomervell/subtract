@@ -33,6 +33,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libpixman-1-0 libxkbcommon0 xkb-data \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=linux /src/target/release/wayland-browser /usr/local/bin/
+COPY --from=linux /src/target/release/subtract-appearance /usr/local/bin/
 COPY --from=linux /src/demo/target/release/wayland-demo /usr/local/bin/
 COPY --from=browser /src/web /app/web
 ENV WAYLAND_BROWSER_WEB=/app/web \

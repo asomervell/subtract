@@ -25,7 +25,7 @@ use smithay::{
 use super::{
     Desktop, Layer,
     encode::{RawFrame, RawSnapshot},
-    scene, title,
+    scene, window_identity,
 };
 use crate::session::{SceneFrame, Window};
 
@@ -60,9 +60,11 @@ pub(super) fn refresh(
             })
         };
         if !layer.popup {
+            let (title, app_id) = window_identity(&layer.surface);
             windows.push(Window {
                 id: layer.window,
-                title: title(&layer.surface),
+                title,
+                app_id,
                 width: bounds.size.w,
                 height: bounds.size.h,
                 client_decorated: layer.client_decorated,

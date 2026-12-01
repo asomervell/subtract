@@ -26,18 +26,18 @@ function currentGeometry({ element }) {
   return [element.offsetLeft, element.offsetTop, element.offsetWidth, element.offsetHeight];
 }
 
-function gridCells(count, width, height) {
+function gridCells(count, width, height, rowGap) {
   if (!count) return [];
   const columns = Math.min(Math.ceil(Math.sqrt(count)), Math.max(1, Math.floor(width / 320)));
   const rows = Math.ceil(count / columns);
   const cellWidth = Math.max(1, Math.floor((width - gap * (columns - 1)) / columns));
-  const cellHeight = Math.max(1, Math.floor((height - gap * (rows - 1)) / rows));
+  const cellHeight = Math.max(1, Math.floor((height - rowGap * (rows - 1)) / rows));
   return Array.from({ length: count }, (_, index) => {
     const column = index % columns;
     const row = Math.floor(index / columns);
     const edges = (row === 0 ? EDGE_TOP : 0) | (row === rows - 1 ? EDGE_BOTTOM : 0) |
       (column === 0 ? EDGE_LEFT : 0) | (column === columns - 1 ? EDGE_RIGHT : 0);
-    return [margin + column * (cellWidth + gap), margin + row * (cellHeight + gap), cellWidth, cellHeight, edges];
+    return [margin + column * (cellWidth + gap), margin + row * (cellHeight + rowGap), cellWidth, cellHeight, edges];
   });
 }
 
@@ -63,6 +63,9 @@ export function createWorkspaceLayout(session, desktop, dock, currentLayout) {
       floating = loadFloating(id);
       positioned.clear();
     }
+    const reserved = dock.offsetHeight ? dock.offsetHeight + 2 * margin : 0;
+    const maxHeight = Math.max(1, desktop.clientHeight - reserved);
+    session.engine.setBounds(desktop.clientWidth, maxHeight, desktop.clientWidth, maxHeight);
     const mapped = session.view.windows();
     const keys = new Set(mapped.map(({ key }) => key));
     let saved = false;
@@ -93,8 +96,9 @@ export function createWorkspaceLayout(session, desktop, dock, currentLayout) {
     }
     if (saved) saveFloating(id, floating);
     const width = Math.max(1, desktop.clientWidth - 2 * margin);
-    const height = Math.max(1, desktop.clientHeight - 3 * margin - dock.offsetHeight);
-    const cells = gridCells(visible.length, width, height);
+    const height = Math.max(1, maxHeight - margin);
+    const caption = Number.parseFloat(getComputedStyle(desktop).getPropertyValue('--caption-height'));
+    const cells = gridCells(visible.length, width, height, gap + (caption || 0));
     const next = new Map();
     visible.forEach((window, index) => {
       const cell = cells[index];
@@ -116,6 +120,7 @@ export function createWorkspaceLayout(session, desktop, dock, currentLayout) {
 
   const observer = new ResizeObserver(schedule);
   observer.observe(desktop);
+  observer.observe(dock);
   return {
     schedule,
     pause() { ready = false; },

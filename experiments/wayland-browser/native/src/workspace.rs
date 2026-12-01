@@ -16,10 +16,13 @@ use winit::{
     window::{Window, WindowId},
 };
 
-#[cfg(target_os = "macos")]
-use winit::platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS};
 #[cfg(target_os = "linux")]
 use winit::platform::wayland::WindowAttributesExtWayland;
+#[cfg(target_os = "macos")]
+use winit::{
+    platform::macos::{ActiveEventLoopExtMacOS, WindowAttributesExtMacOS},
+    window::Theme,
+};
 
 use crate::{
     clipboard::Clipboard,
@@ -32,6 +35,12 @@ use crate::{
     session::{Connection, Event, UpdateTiming},
 };
 
+#[cfg(target_os = "macos")]
+use crate::{
+    dock::{Dock, DockWindow, WindowMenuEntry},
+    protocol::ColorScheme,
+};
+
 const MIN_EDITOR_SIZE: LogicalSize<u32> = LogicalSize::new(320, 200);
 
 pub(crate) struct Workspace {
@@ -40,8 +49,13 @@ pub(crate) struct Workspace {
     connection: Option<Connection>,
     renderer: Option<Renderer>,
     clipboard: Option<Clipboard>,
+    #[cfg(target_os = "macos")]
+    dock: Option<Dock>,
+    #[cfg(target_os = "macos")]
+    color_scheme: Option<Theme>,
     windows: BTreeMap<u32, AppWindow>,
     closed: BTreeSet<u32>,
+    native_close: bool,
     layout: Layout,
     awaiting_state: bool,
     trace_latency: bool,
@@ -50,11 +64,14 @@ pub(crate) struct Workspace {
 
 struct AppWindow {
     #[cfg(target_os = "macos")]
-    menu_entry: crate::dock::WindowMenuEntry,
+    menu_entry: WindowMenuEntry,
     window: Arc<Window>,
     surface: WindowSurface,
     input: WindowInput,
     title: String,
+    #[cfg(target_os = "macos")]
+    app_id: Option<String>,
+    client_decorated: bool,
     size: (u32, u32),
     resizable: bool,
     revealed: bool,
@@ -80,8 +97,13 @@ impl Workspace {
             connection: None,
             renderer: None,
             clipboard: None,
+            #[cfg(target_os = "macos")]
+            dock: None,
+            #[cfg(target_os = "macos")]
+            color_scheme: None,
             windows: BTreeMap::new(),
             closed: BTreeSet::new(),
+            native_close: false,
             layout: Layout::load(),
             awaiting_state: true,
             trace_latency: env::var_os("SUBTRACT_LATENCY_TRACE").is_some_and(|value| value == "1"),
@@ -95,7 +117,10 @@ impl Workspace {
 
     fn start(&mut self) -> Result<()> {
         #[cfg(target_os = "macos")]
-        crate::dock::install()?;
+        {
+            crate::dock::install()?;
+            self.dock = Some(Dock::new(self.proxy.clone())?);
+        }
         self.renderer = Some(Renderer::new().context("initialize the GPU renderer")?);
         self.clipboard = Some(Clipboard::start()?);
         self.connection = Some(Connection::start(
@@ -114,7 +139,13 @@ impl Workspace {
     ) -> Result<()> {
         let renderer = self.renderer.as_ref().context("renderer has not started")?;
         match update {
-            Update::State { windows } => self.apply_state(event_loop, windows),
+            Update::State {
+                windows,
+                native_close,
+            } => {
+                self.native_close = native_close;
+                self.apply_state(event_loop, windows)
+            }
             Update::ClipboardText { text } if !self.awaiting_state => {
                 if let Some(clipboard) = &self.clipboard
                     && let Err(error) = clipboard.set_text(text)
@@ -125,7 +156,7 @@ impl Workspace {
             }
             Update::MoveWindow { id } if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&id)
-                    && !window.window.is_decorated()
+                    && window.client_decorated
                 {
                     window.input.begin_window_drag(&window.window);
                 }
@@ -133,16 +164,21 @@ impl Workspace {
             }
             Update::Frame(frame) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&frame.id) {
-                    window.apply_frame(renderer, &frame)?;
+                    let revealed = window.apply_frame(renderer, &frame)?;
                     if let Some(timing) = timing {
                         window.latency.updated(&frame, timing);
+                    }
+                    if revealed {
+                        self.update_window_switcher();
                     }
                 }
                 Ok(())
             }
             Update::Scene(scene) if !self.awaiting_state => {
-                if let Some(window) = self.windows.get_mut(&scene.id) {
-                    window.apply_scene(renderer, &scene, timing);
+                if let Some(window) = self.windows.get_mut(&scene.id)
+                    && window.apply_scene(renderer, &scene, timing)
+                {
+                    self.update_window_switcher();
                 }
                 Ok(())
             }
@@ -161,6 +197,12 @@ impl Workspace {
         event_loop: &ActiveEventLoop,
         state: Vec<RemoteWindow>,
     ) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.awaiting_state
+            && let Some(theme) = event_loop.system_theme()
+        {
+            self.update_color_scheme(theme, true);
+        }
         let renderer = self.renderer.as_ref().context("renderer has not started")?;
         let ids: BTreeSet<_> = state.iter().map(|window| window.id).collect();
         self.windows.retain(|id, _| ids.contains(id));
@@ -195,8 +237,36 @@ impl Workspace {
         {
             connection.send(Input::Focus { id });
         }
+        self.update_window_switcher();
         self.awaiting_state = false;
         Ok(())
+    }
+
+    fn update_window_switcher(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(dock) = &mut self.dock {
+            dock.sync(self.windows.iter().filter_map(|(&id, window)| {
+                window.revealed.then_some(DockWindow {
+                    id,
+                    title: &window.title,
+                    app_id: window.app_id.as_deref(),
+                })
+            }));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn update_color_scheme(&mut self, theme: Theme, initial: bool) {
+        if self.color_scheme.replace(theme) == Some(theme) && !initial {
+            return;
+        }
+        let scheme = match theme {
+            Theme::Light => ColorScheme::Light,
+            Theme::Dark => ColorScheme::Dark,
+        };
+        if let Some(connection) = &self.connection {
+            connection.send(Input::ColorScheme { scheme });
+        }
     }
 
     fn disconnected(&mut self, reason: &str) {
@@ -235,21 +305,38 @@ impl Workspace {
             WindowEvent::CloseRequested => {
                 if let Some(connection) = &self.connection {
                     window.input.blur(id, connection);
+                    if self.native_close
+                        && !self.awaiting_state
+                        && connection.send(Input::CloseWindow { id })
+                    {
+                        // Keep the native window until the Wayland app completes its close.
+                        return Ok(());
+                    }
                 }
                 self.layout.remember(id, &window.window);
                 self.windows.remove(&id);
                 self.closed.insert(id);
+                self.update_window_switcher();
                 if self.windows.is_empty() {
                     event_loop.exit();
                 }
             }
             #[cfg(target_os = "macos")]
             WindowEvent::Focused(true) => {
+                if let Some(dock) = &mut self.dock {
+                    dock.focus(id);
+                }
                 if !self.awaiting_state
                     && let Some(connection) = &self.connection
                 {
                     connection.send(Input::Focus { id });
                 }
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                window.surface.set_theme(theme);
+                window.window.request_redraw();
+                #[cfg(target_os = "macos")]
+                self.update_color_scheme(theme, false);
             }
             WindowEvent::Moved(_) => self.layout.remember(id, &window.window),
             WindowEvent::Resized(size) => {
@@ -326,6 +413,12 @@ impl ApplicationHandler<Event> for Workspace {
                 let _ = applied.send(());
             }
             Event::Disconnected(reason) => self.disconnected(&reason),
+            #[cfg(target_os = "macos")]
+            Event::ActivateWindow(id) => {
+                if let Some(window) = self.windows.get(&id).filter(|window| window.revealed) {
+                    window.menu_entry.activate();
+                }
+            }
         }
     }
 
@@ -383,15 +476,19 @@ impl AppWindow {
             .with_title(&snapshot.title)
             .with_inner_size(LogicalSize::new(size.0, size.1))
             .with_resizable(snapshot.resizable)
-            .with_decorations(!snapshot.client_decorated)
             .with_visible(false);
         #[cfg(target_os = "macos")]
         {
-            attributes = attributes.with_accepts_first_mouse(true);
+            // Preserve the application's own toolbar and its input area below AppKit's controls.
+            attributes = attributes
+                .with_accepts_first_mouse(true)
+                .with_title_hidden(snapshot.client_decorated);
         }
         #[cfg(target_os = "linux")]
         {
-            attributes = attributes.with_name("com.subtractos.workspace", "subtract-workspace");
+            attributes = attributes
+                .with_decorations(!snapshot.client_decorated)
+                .with_name("com.subtractos.workspace", "subtract-workspace");
         }
         if let Some(position) = position {
             attributes = attributes.with_position(position);
@@ -415,7 +512,7 @@ impl AppWindow {
         }
         let surface = renderer.window(Arc::clone(&window))?;
         #[cfg(target_os = "macos")]
-        let menu_entry = crate::dock::WindowMenuEntry::new(&window)?;
+        let menu_entry = WindowMenuEntry::new(&window)?;
         Ok(Self {
             #[cfg(target_os = "macos")]
             menu_entry,
@@ -423,6 +520,9 @@ impl AppWindow {
             surface,
             input: WindowInput::default(),
             title: snapshot.title,
+            #[cfg(target_os = "macos")]
+            app_id: snapshot.app_id,
+            client_decorated: snapshot.client_decorated,
             size,
             resizable: snapshot.resizable,
             revealed: false,
@@ -445,24 +545,25 @@ impl AppWindow {
             self.resizable = snapshot.resizable;
             self.window.set_resizable(self.resizable);
         }
-        let decorated = !snapshot.client_decorated;
-        let decorations_changed = self.window.is_decorated() != decorated;
-        let restore_position = if decorations_changed {
-            let position = self.window.outer_position().ok();
-            self.window.set_decorations(decorated);
-            position
-        } else {
-            None
-        };
+        let decorations_changed = self.client_decorated != snapshot.client_decorated;
+        self.client_decorated = snapshot.client_decorated;
+        #[cfg(target_os = "macos")]
+        {
+            self.app_id.clone_from(&snapshot.app_id);
+            if decorations_changed {
+                self.menu_entry.show_title(!self.client_decorated);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if decorations_changed {
+            self.window.set_decorations(!self.client_decorated);
+        }
         let size = (snapshot.width, snapshot.height);
         if !self.resizable && (self.size != size || decorations_changed) {
             self.size = size;
             let _ = self
                 .window
                 .request_inner_size(LogicalSize::new(size.0, size.1));
-        }
-        if let Some(position) = restore_position {
-            self.window.set_outer_position(position);
         }
         #[cfg(target_os = "macos")]
         if self.revealed && (title_changed || decorations_changed) {
@@ -486,7 +587,7 @@ impl AppWindow {
         }
     }
 
-    fn apply_frame(&mut self, renderer: &Renderer, frame: &Frame) -> Result<()> {
+    fn apply_frame(&mut self, renderer: &Renderer, frame: &Frame) -> Result<bool> {
         if !frame.popup {
             self.scene = None;
             self.scene_presentation = None;
@@ -510,8 +611,7 @@ impl AppWindow {
                 self.content = Some((frame.surface, layer));
             }
         }
-        self.redraw(!frame.popup);
-        Ok(())
+        Ok(self.redraw(!frame.popup))
     }
 
     fn apply_scene(
@@ -519,7 +619,7 @@ impl AppWindow {
         renderer: &Renderer,
         update: &SceneUpdate,
         timing: Option<UpdateTiming>,
-    ) {
+    ) -> bool {
         let scene = &update.scene;
         self.size = (scene.width, scene.height);
         self.content = None;
@@ -538,17 +638,19 @@ impl AppWindow {
                 rectangles: layer.count(),
             });
         }
-        self.redraw(true);
+        self.redraw(true)
     }
 
-    fn redraw(&mut self, show_window: bool) {
-        if show_window && !self.revealed {
+    fn redraw(&mut self, show_window: bool) -> bool {
+        let revealed = show_window && !self.revealed;
+        if revealed {
             self.revealed = true;
             self.window.set_visible(true);
             #[cfg(target_os = "macos")]
             self.menu_entry.sync();
         }
         self.window.request_redraw();
+        revealed
     }
 
     fn remove_surface(&mut self, id: u32) {

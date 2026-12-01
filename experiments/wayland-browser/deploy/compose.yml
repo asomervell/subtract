@@ -10,6 +10,10 @@ x-workspace-runtime: &workspace-runtime
 
 x-cosmic-runtime: &cosmic-runtime
   <<: *workspace-runtime
+  shm_size: 256m
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=./chromium-seccomp.json
   healthcheck:
     test: [CMD, /usr/local/bin/subtract-cosmic-health]
     interval: 5s
@@ -21,6 +25,7 @@ x-cosmic-build: &cosmic-build
   dockerfile: experiments/wayland-browser/cosmic/Dockerfile
   additional_contexts:
     wland: service:wland
+    smithay: service:native
 
 services:
   wland:
@@ -37,8 +42,8 @@ services:
 
   native:
     <<: *workspace-runtime
-    # The cosmic-native image needs this service's named build context.
-    profiles: [native, cosmic-native]
+    # The COSMIC images need this service's named build context.
+    profiles: [native, cosmic, cosmic-desktop, cosmic-native]
     build:
       context: ..
       dockerfile: Dockerfile
@@ -88,8 +93,6 @@ services:
     build:
       <<: *cosmic-build
       target: native
-      additional_contexts:
-        smithay: service:native
     ports:
       - target: 8080
         published: "${SUBTRACT_COSMIC_NATIVE_PORT:-8794}"
