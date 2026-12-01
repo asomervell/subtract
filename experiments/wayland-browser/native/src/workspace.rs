@@ -426,13 +426,26 @@ impl Workspace {
                         #[cfg(target_os = "macos")]
                         self.native_clipboard,
                     );
-                    if let Some((input, time)) = forwarded.zip(event_time) {
-                        match input {
-                            ForwardedInput::Press(button) => window.latency.pressed(button, time),
-                            ForwardedInput::Scroll { queued } => {
+                    match forwarded {
+                        Some(ForwardedInput::Press(button)) => {
+                            if let Some(time) = event_time {
+                                window.latency.pressed(button, time);
+                            }
+                        }
+                        Some(ForwardedInput::Scroll { x, y, delta_y }) => {
+                            let trace_id = event_time.map(|_| window.latency.next_scroll_id());
+                            let queued = connection.send(Input::Scroll {
+                                id,
+                                x,
+                                y,
+                                delta_y,
+                                trace_id,
+                            });
+                            if let Some(time) = event_time {
                                 window.latency.scrolled(id, queued, time);
                             }
                         }
+                        None => {}
                     }
                 }
             }

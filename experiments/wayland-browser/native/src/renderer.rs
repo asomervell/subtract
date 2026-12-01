@@ -622,6 +622,7 @@ mod tests {
                 scale: 2,
                 popup: false,
                 reset: true,
+                trace_id: None,
                 regions: vec![Region {
                     x: 0,
                     y: 0,

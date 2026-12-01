@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+    time::Instant,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -30,7 +31,10 @@ use super::{
     encode::{RawFrame, RawSnapshot, trace_start},
     scene, window_identity, with_app_id,
 };
-use crate::session::{SceneFrame, Window};
+use crate::{
+    session::{SceneFrame, Window},
+    trace,
+};
 
 pub(super) fn refresh(
     desktop: &mut Desktop,
@@ -44,6 +48,7 @@ pub(super) fn refresh(
     let mut active = BTreeSet::new();
     let mut scenes = BTreeMap::new();
     let mut windows = Vec::new();
+    let trace_active = trace::active();
     for layer in desktop.layers() {
         let Some(bounds) = layer.bounds() else {
             continue;
@@ -105,18 +110,24 @@ pub(super) fn refresh(
                 Ok(RawFrame {
                     x: bounds.loc.x,
                     y: bounds.loc.y,
+                    trace: None,
                     ..old.as_ref().clone()
                 })
             }
             _ => {
                 let started = trace_start();
-                let frame = paint(
+                let capture_started = trace_active.then(Instant::now);
+                let mut frame = paint(
                     renderer,
                     &layer,
                     bounds,
                     &desktop.chrome,
                     desktop.raster_scale,
                 );
+                if let (Ok(frame), Some(capture_started)) = (&mut frame, capture_started) {
+                    let commit = desktop.trace.take_commit(&layer.surface.id());
+                    trace_capture(frame, capture_started, commit.as_ref());
+                }
                 if let (Ok(frame), Some(started)) = (&frame, started) {
                     eprintln!(
                         "wayland_paint window={} surface={} popup={} scale={} width={} height={} paint_copy_ms={:.2}",
@@ -153,6 +164,7 @@ pub(super) fn refresh(
         changed = true;
     }
     desktop.dirty.clear();
+    desktop.trace.clear_commits();
     desktop.layout_changed = false;
     changed
 }
@@ -219,8 +231,31 @@ fn paint(
         height: bounds.size.h,
         scale,
         popup: layer.popup,
+        trace: None,
         pixels: Arc::new(pixels),
     })
+}
+
+fn trace_capture(frame: &mut RawFrame, started: Instant, commit: Option<&trace::Commit>) {
+    let capture = trace::Capture::complete();
+    frame.trace = Some(capture);
+    let latest_commit = trace::optional_ms(commit.map(|commit| commit.latest));
+    eprintln!(
+        "wayland_trace_capture frame={} window={} surface={} width={} height={} scale={} popup={} latest_commit_ms={latest_commit} paint_start_ms={:.2} captured_ms={:.2} paint_ms={:.2}",
+        capture.id,
+        frame.id,
+        frame.surface,
+        frame.width,
+        frame.height,
+        frame.scale,
+        frame.popup,
+        trace::ms(started),
+        trace::ms(capture.at),
+        trace::duration_ms(capture.at - started),
+    );
+    if let Some(commit) = commit {
+        commit.log_candidate(capture);
+    }
 }
 
 /// # Safety

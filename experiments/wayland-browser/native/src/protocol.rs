@@ -1,6 +1,6 @@
 //! Native representations of the Smithay browser session messages.
 
-use std::io::Cursor;
+use std::{io::Cursor, num::NonZeroU64};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -80,6 +80,7 @@ pub(crate) struct Frame {
     pub(crate) scale: u32,
     pub(crate) popup: bool,
     pub(crate) reset: bool,
+    pub(crate) trace_id: Option<NonZeroU64>,
     pub(crate) regions: Vec<Region>,
 }
 
@@ -146,6 +147,8 @@ pub(crate) enum Input {
         x: f64,
         y: f64,
         delta_y: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        trace_id: Option<u64>,
     },
     Resize {
         id: u32,
@@ -318,6 +321,7 @@ fn decode_legacy_frame(frame: WireFrame) -> Result<Frame> {
         scale: frame.scale,
         popup: frame.popup,
         reset: true,
+        trace_id: None,
         regions: vec![Region {
             x: 0,
             y: 0,
@@ -330,12 +334,25 @@ fn decode_legacy_frame(frame: WireFrame) -> Result<Frame> {
 }
 
 pub(crate) fn decode_regions(message: &[u8]) -> Result<Update> {
-    let (mut payload, wire_scale, scale) = if let Some(payload) = message.strip_prefix(b"SRG1") {
-        (payload, 0, 1)
-    } else if let Some(payload) = message.strip_prefix(b"SRG2") {
-        (payload, 2, 2)
+    let (magic, payload) = message
+        .split_first_chunk::<4>()
+        .context("truncated binary surface header")?;
+    let (wire_scale, scale, traced) = match magic {
+        b"SRG1" => (0, 1, false),
+        b"SRG2" => (2, 2, false),
+        b"SRT1" => (0, 1, true),
+        b"SRT2" => (2, 2, true),
+        _ => return Err(anyhow!("unsupported binary surface update")),
+    };
+    let (mut payload, trace_id) = if traced {
+        let (payload, trace) = payload
+            .split_last_chunk::<8>()
+            .context("truncated binary surface trace identifier")?;
+        let trace_id = NonZeroU64::new(u64::from_be_bytes(*trace))
+            .context("invalid binary surface trace identifier")?;
+        (payload, Some(trace_id))
     } else {
-        return Err(anyhow!("unsupported binary surface update"));
+        (payload, None)
     };
     let id = read_u32(&mut payload)?;
     let surface = read_u32(&mut payload)?;
@@ -367,6 +384,7 @@ pub(crate) fn decode_regions(message: &[u8]) -> Result<Update> {
         scale,
         popup,
         reset,
+        trace_id,
         regions,
     }))
 }
@@ -543,11 +561,22 @@ mod tests {
         assert_eq!(frame.raster_size(), (130, 2));
         assert_eq!(frame.regions[1].x, 128);
         assert_eq!(frame.regions[1].rgba, edge);
+        assert!(frame.trace_id.is_none());
+
+        message[..4].copy_from_slice(b"SRT2");
+        message.extend_from_slice(&73_u64.to_be_bytes());
+        let Update::Frame(traced) = decode_regions(&message).expect("decode a traced Retina popup")
+        else {
+            panic!("expected traced binary popup frame");
+        };
+        assert_eq!(traced.trace_id, NonZeroU64::new(73));
+        assert_eq!(traced.raster_size(), frame.raster_size());
+        assert_eq!(traced.regions[1].rgba, frame.regions[1].rgba);
 
         message[29] = 0;
         assert!(
             decode_regions(&message).is_err(),
-            "SRG2 must identify 2× pixels"
+            "SRT2 must identify 2× pixels"
         );
         assert_eq!(
             raster_size(2048, 2048, 2).expect("max Retina extent"),
@@ -602,6 +631,26 @@ mod tests {
             panic!("expected binary popup frame");
         };
         assert!(motion.regions.is_empty());
+    }
+
+    #[test]
+    fn a_traced_frame_requires_exactly_one_nonzero_identifier() {
+        let mut message = region_header(0, 1);
+        push_region(&mut message, 128, 1, &[18, 180, 10, 255]);
+        message[..4].copy_from_slice(b"SRT1");
+        let footer = message.len();
+        message.extend_from_slice(&0_u64.to_be_bytes());
+        assert!(decode_regions(&message).is_err(), "zero is reserved");
+
+        message[footer..].copy_from_slice(&812_u64.to_be_bytes());
+        let Update::Frame(traced) = decode_regions(&message).expect("decode traced region") else {
+            panic!("expected traced binary frame");
+        };
+        assert_eq!(traced.trace_id, NonZeroU64::new(812));
+        assert_eq!(traced.regions[0].rgba, [18, 180, 10, 255]);
+        assert!(decode_regions(&message[..message.len() - 1]).is_err());
+        message.push(1);
+        assert!(decode_regions(&message).is_err());
     }
 
     #[test]
@@ -681,6 +730,25 @@ mod tests {
                 "pressed": true
             })
         );
+    }
+
+    #[test]
+    fn serializes_a_scroll_identifier_only_for_traced_input() {
+        let scroll = |trace_id| {
+            serde_json::to_value(Input::Scroll {
+                id: 2,
+                x: 16.0,
+                y: 24.0,
+                delta_y: 12.0,
+                trace_id,
+            })
+            .expect("serialize native scroll input")
+        };
+        let mut expected =
+            json!({"type": "scroll", "id": 2, "x": 16.0, "y": 24.0, "delta_y": 12.0});
+        assert_eq!(scroll(None), expected);
+        expected["trace_id"] = 123.into();
+        assert_eq!(scroll(Some(123)), expected);
     }
 
     #[test]

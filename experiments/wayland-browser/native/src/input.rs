@@ -38,7 +38,7 @@ pub(crate) struct WindowInput {
 
 pub(crate) enum ForwardedInput {
     Press(u8),
-    Scroll { queued: bool },
+    Scroll { x: f64, y: f64, delta_y: f64 },
 }
 
 impl WindowInput {
@@ -74,8 +74,7 @@ impl WindowInput {
                 if let Some((x, y)) = self.point {
                     let delta_y = scroll_distance(delta, window.scale_factor());
                     if delta_y.is_finite() && delta_y != 0.0 {
-                        let queued = connection.send(Input::Scroll { id, x, y, delta_y });
-                        return Some(ForwardedInput::Scroll { queued });
+                        return Some(ForwardedInput::Scroll { x, y, delta_y });
                     }
                 }
             }

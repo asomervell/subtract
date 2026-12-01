@@ -33,7 +33,10 @@ use tokio_tungstenite::{
 };
 use winit::event_loop::EventLoopProxy;
 
-use crate::protocol::{Input, MAX_FRAME_MESSAGE_BYTES, Update, decode_regions, decode_update};
+use crate::{
+    latency::trace_timestamp,
+    protocol::{Input, MAX_FRAME_MESSAGE_BYTES, Update, decode_regions, decode_update},
+};
 
 const INPUT_CAPACITY: usize = 256;
 const RESERVED_INPUT_CAPACITY: usize = 32;
@@ -97,6 +100,7 @@ struct Endpoint {
 struct Capabilities {
     regions: bool,
     scenes: bool,
+    trace_latency: bool,
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -145,6 +149,11 @@ impl Endpoint {
             request
                 .headers_mut()
                 .insert("x-subtract-regions", HeaderValue::from_static("1"));
+            if self.capabilities.trace_latency {
+                request
+                    .headers_mut()
+                    .insert("x-subtract-scroll-trace", HeaderValue::from_static("1"));
+            }
         }
         if self.capabilities.scenes {
             request
@@ -175,6 +184,7 @@ impl Connection {
         let capabilities = Capabilities {
             regions: !env::var_os("SUBTRACT_LEGACY_FRAMES").is_some_and(|value| value == "1"),
             scenes: !env::var_os("SUBTRACT_LEGACY_SCENES").is_some_and(|value| value == "1"),
+            trace_latency,
         };
         let endpoint = Endpoint::parse(endpoint, capabilities)?;
         let runtime = Builder::new_current_thread().enable_all().build()?;
@@ -402,10 +412,25 @@ async fn send_inputs(
             next = input.recv() => {
                 let Some(next) = next else { return Ok(()) };
                 if next.generation == generation {
+                    let message = Message::Text(serde_json::to_string(&next.input)?.into());
+                    let trace = match next.input {
+                        Input::Scroll { id, trace_id: Some(input), .. } => {
+                            Some((id, input, Instant::now()))
+                        }
+                        _ => None,
+                    };
                     sink
-                        .send(Message::Text(serde_json::to_string(&next.input)?.into()))
+                        .send(message)
                         .await
                         .context("send Smithay input")?;
+                    if let Some((window, input, started)) = trace {
+                        let done = Instant::now();
+                        eprintln!(
+                            "wayland_trace_client_input window={window} input={input} send_started_ms={:.2} send_done_ms={:.2}",
+                            trace_timestamp(started),
+                            trace_timestamp(done),
+                        );
+                    }
                 }
             }
         }
@@ -425,6 +450,7 @@ mod tests {
                 Capabilities {
                     regions: true,
                     scenes: true,
+                    trace_latency: false,
                 },
             )
             .expect("accept loopback endpoint")
@@ -437,6 +463,7 @@ mod tests {
             assert_eq!(request.headers()["x-subtract-raster-scale"], "2");
             assert_eq!(request.headers()["x-subtract-regions"], "1");
             assert_eq!(request.headers()["x-subtract-scenes"], "1");
+            assert!(!request.headers().contains_key("x-subtract-scroll-trace"));
         }
     }
 
@@ -450,6 +477,27 @@ mod tests {
         assert_eq!(request.headers()["x-subtract-raster-scale"], "2");
         assert!(!request.headers().contains_key("x-subtract-regions"));
         assert!(!request.headers().contains_key("x-subtract-scenes"));
+    }
+
+    #[test]
+    fn negotiates_scroll_correlation_only_when_binary_regions_are_enabled() {
+        for regions in [false, true] {
+            let request = Endpoint::parse(
+                "http://localhost",
+                Capabilities {
+                    regions,
+                    trace_latency: true,
+                    ..Capabilities::default()
+                },
+            )
+            .expect("accept loopback endpoint")
+            .request()
+            .expect("create trace session request");
+            assert_eq!(
+                request.headers().get("x-subtract-scroll-trace"),
+                regions.then_some(&HeaderValue::from_static("1")),
+            );
+        }
     }
 
     #[test]

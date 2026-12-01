@@ -62,6 +62,7 @@ use crate::{
     controls::ControlReceiver,
     input::BrowserSeat,
     session::{ClipboardText, Snapshot, WindowMove},
+    trace,
 };
 
 const FRAME_CALLBACK_INTERVAL: Duration = Duration::from_millis(8);
@@ -83,6 +84,7 @@ pub(crate) struct Desktop {
     windows: BTreeMap<u32, ToplevelSurface>,
     popups: BTreeMap<u32, PopupSurface>,
     dirty: HashSet<ObjectId>,
+    trace: trace::Wayland,
     layout_changed: bool,
     scene_only: bool,
     raster_scale: u8,
@@ -130,6 +132,7 @@ impl CompositorHandler for Desktop {
     }
 
     fn commit(&mut self, surface: &WlSurface) {
+        let received = trace::active().then(Instant::now);
         on_commit_buffer_handler::<Self>(surface);
         scene::commit(surface);
         let mut root = surface.clone();
@@ -142,7 +145,11 @@ impl CompositorHandler for Desktop {
                 send_surface_state(surface, states, 2, Transform::Normal);
             });
         }
-        self.dirty.insert(root.id());
+        let root = root.id();
+        if let Some(received) = received {
+            self.trace.committed(root.clone(), received);
+        }
+        self.dirty.insert(root);
     }
 }
 
@@ -219,12 +226,14 @@ impl XdgShellHandler for Desktop {
     }
 
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
+        self.trace.forget(&toplevel.wl_surface().id());
         self.windows
             .retain(|_, item| item.wl_surface() != toplevel.wl_surface());
         self.layout_changed = true;
     }
 
     fn popup_destroyed(&mut self, popup: PopupSurface) {
+        self.trace.forget(&popup.wl_surface().id());
         self.popups
             .retain(|_, item| item.wl_surface() != popup.wl_surface());
         self.layout_changed = true;
@@ -350,6 +359,7 @@ impl Desktop {
             windows: BTreeMap::new(),
             popups: BTreeMap::new(),
             dirty: HashSet::new(),
+            trace: trace::Wayland::default(),
             layout_changed: false,
             scene_only,
             raster_scale,
@@ -387,7 +397,17 @@ impl Desktop {
     pub(crate) fn set_native_controller(&mut self, controller: Option<u64>) {
         self.native_controller = controller;
         self.pending_move = None;
+        self.trace.reset();
         self.clipboard.controller(&self.seat, controller);
+    }
+
+    pub(crate) fn trace_scroll(&mut self, window: u32, connection: u64, input: u64, at: Instant) {
+        if trace::active()
+            && let Some(toplevel) = self.windows.get(&window)
+        {
+            self.trace
+                .scroll(toplevel.wl_surface().id(), connection, window, input, at);
+        }
     }
 
     pub(crate) fn clipboard_uses_shift(&self, id: u32) -> Option<bool> {
@@ -663,6 +683,7 @@ pub(crate) fn run(
             seat.handle(&mut desktop, input, time);
         }
         display.flush_clients()?;
+        desktop.trace.flushed();
         for app in &mut apps {
             app.poll()?;
         }

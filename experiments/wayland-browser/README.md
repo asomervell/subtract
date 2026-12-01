@@ -122,9 +122,22 @@ SUBTRACT_LATENCY_TRACE=1 \
 
 Pause briefly, then scroll in one app for 10–15 seconds. Quit the Mac client
 and attach the trace. It records wheel input queueing, frame arrival and Metal
-submission cadence, tile decoding and upload, and bytes. The input-to-frame
-pairing is an estimate. `SUBTRACT_LATENCY_TRACE=1` on the compositor process
-also records software paint and PNG encoding durations in its container logs.
+submission cadence, tile decoding and upload, and bytes. The current client
+requests matching frame IDs and Linux timing for that connection. Save the
+container log for the same run, and keep the app content and logical dimensions
+fixed when comparing runs.
+
+```sh
+docker logs --since 5m "$container" 2>&1 | grep 'wayland_trace_' > linux-scroll.log
+python3 experiments/wayland-browser/tests/trace-scroll.py linux-scroll.log "$trace"
+```
+
+Linux records input receipt and dispatch, the next candidate Wayland commit,
+paint, encode, and socket send. A candidate commit can include unrelated app
+drawing. Socket send completion marks the handoff to the socket. The tool joins
+frame IDs to compare the Linux send cadence with Mac arrival cadence without
+comparing wall clocks. It reports bounds for delivery delay when matched traffic
+in both directions gives a consistent clock offset range.
 
 ## Draw an app on the client
 

@@ -9,7 +9,10 @@ use std::{
 use anyhow::{Context, Result};
 use tokio::sync::watch;
 
-use crate::session::{ClipboardText, Frame, SceneFrame, Snapshot, Tile, Window, WindowMove};
+use crate::{
+    session::{ClipboardText, Frame, FrameTrace, SceneFrame, Snapshot, Tile, Window, WindowMove},
+    trace,
+};
 
 const TILE_SIDE: usize = 128;
 const RGBA_BYTES: usize = 4;
@@ -40,6 +43,7 @@ pub(super) struct RawFrame {
     pub height: i32,
     pub scale: u8,
     pub popup: bool,
+    pub trace: Option<trace::Capture>,
     pub pixels: Arc<Vec<u8>>,
 }
 
@@ -143,15 +147,19 @@ fn trace_frame_encoding(frame: &Frame, old: Option<&Frame>, started: Instant) {
 }
 
 fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> {
+    let started = raw.trace.map(|_| Instant::now());
     let previous =
         old.filter(|old| (old.width, old.height, old.scale) == (raw.width, raw.height, raw.scale));
     let scale = usize::from(raw.scale);
     let (width, height) = (raw.width as usize * scale, raw.height as usize * scale);
     let (tiles, pixels_changed) = encode_tiles(raw, previous.map(Arc::as_ref), width, height)?;
-    if let Some(old) = previous
-        && !pixels_changed
-        && (old.x, old.y, old.popup) == (raw.x, raw.y, raw.popup)
-    {
+    let unchanged = previous
+        .filter(|old| !pixels_changed && (old.x, old.y, old.popup) == (raw.x, raw.y, raw.popup));
+    let trace = raw
+        .trace
+        .zip(started)
+        .map(|(captured, started)| trace_encoding(raw, captured, started, unchanged.is_none()));
+    if let Some(old) = unchanged {
         return Ok(Arc::clone(old));
     }
     Ok(Arc::new(Frame {
@@ -163,9 +171,33 @@ fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> 
         height: raw.height,
         scale: raw.scale,
         popup: raw.popup,
+        trace,
         tiles,
         pixels: Arc::clone(&raw.pixels),
     }))
+}
+
+fn trace_encoding(
+    frame: &RawFrame,
+    captured: trace::Capture,
+    started: Instant,
+    changed: bool,
+) -> FrameTrace {
+    let encoded_at = Instant::now();
+    eprintln!(
+        "wayland_trace_encode frame={} window={} surface={} encode_start_ms={:.2} encoded_ms={:.2} queue_ms={:.2} encode_ms={:.2} changed={changed}",
+        captured.id,
+        frame.id,
+        frame.surface,
+        trace::ms(started),
+        trace::ms(encoded_at),
+        trace::duration_ms(started - captured.at),
+        trace::duration_ms(encoded_at - started),
+    );
+    FrameTrace {
+        id: captured.id,
+        encoded_at,
+    }
 }
 
 fn encode_tiles(
@@ -258,6 +290,7 @@ mod tests {
     use std::{io::Cursor, sync::Arc};
 
     use super::{RawFrame, TILE_SIDE, encode_frame};
+    use crate::trace::Capture;
 
     #[test]
     fn a_pixel_change_replaces_only_the_affected_tile() {
@@ -306,6 +339,30 @@ mod tests {
     }
 
     #[test]
+    fn encoded_frames_carry_the_capture_id_for_their_pixels() {
+        let mut raw = sample_frame(1, 1);
+        let capture = Capture::complete();
+        raw.trace = Some(capture);
+        let first = encode_frame(&raw, None).expect("encode traced surface");
+        let timing = first.trace.expect("carry the capture timing");
+        assert_eq!(timing.id, capture.id);
+        assert!(timing.encoded_at >= capture.at);
+
+        raw.trace = Some(Capture::complete());
+        let unchanged = encode_frame(&raw, Some(&first)).expect("compare unchanged pixels");
+        assert!(Arc::ptr_eq(&first, &unchanged));
+
+        let capture = Capture::complete();
+        raw.trace = Some(capture);
+        Arc::make_mut(&mut raw.pixels)[3] = 255;
+        let changed = encode_frame(&raw, Some(&first)).expect("encode changed pixels");
+        assert_eq!(
+            changed.trace.expect("carry the new capture timing").id,
+            capture.id
+        );
+    }
+
+    #[test]
     fn scale_changes_rebuild_tiles_at_physical_size() {
         let mut frame = sample_frame(65, 3);
         let initial = encode_frame(&frame, None).expect("encode 1× surface");
@@ -330,6 +387,7 @@ mod tests {
             height: height as i32,
             scale: 1,
             popup: true,
+            trace: None,
             pixels: Arc::new(vec![0; width * height * 4]),
         }
     }

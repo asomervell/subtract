@@ -5,6 +5,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Instant,
 };
 
 use axum::{
@@ -29,6 +30,7 @@ use crate::{
     controls::ControlSender,
     regions,
     session::{Control, Frame, Input, Snapshot, Update},
+    trace,
 };
 
 type Output = SplitSink<WebSocket, Message>;
@@ -48,6 +50,7 @@ struct WebState {
 struct Rendering {
     regions: bool,
     scenes: bool,
+    trace: bool,
     launchable_apps: &'static [RemoteApp],
 }
 
@@ -100,10 +103,15 @@ async fn upgrade(
         )
             .into_response();
     }
+    let regions = native
+        && headers
+            .get("x-subtract-regions")
+            .is_some_and(|value| value == "1");
     let rendering = Rendering {
-        regions: native
+        regions,
+        trace: regions
             && headers
-                .get("x-subtract-regions")
+                .get("x-subtract-scroll-trace")
                 .is_some_and(|value| value == "1"),
         scenes: capabilities.scenes == Some(1)
             || (native
@@ -144,6 +152,7 @@ pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
 
 async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Rendering) {
     let id = state.next_client.fetch_add(1, Ordering::Relaxed);
+    let _trace = rendering.trace.then(trace::Session::begin);
     if state
         .input
         .send(Control::Attach { id, native })
@@ -159,9 +168,11 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
             while let Some(Ok(message)) = incoming.next().await {
                 match message {
                     Message::Text(text) => {
-                        if let Some(input) = parse_input(&text, native)
-                            && state.input.send(Control::Input(id, input)).await.is_err() {
-                            break;
+                        if let Some(mut input) = parse_input(&text, native) {
+                            let received = scroll_received_at(&mut input, rendering.trace);
+                            if state.input.send(Control::Input(id, input, received)).await.is_err() {
+                                break;
+                            }
                         }
                     }
                     Message::Close(_) => break,
@@ -171,6 +182,14 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
         } => {},
     }
     let _ = state.input.send(Control::Detach(id)).await;
+}
+
+fn scroll_received_at(input: &mut Input, trace_enabled: bool) -> Option<Instant> {
+    let Input::Scroll { trace_id, .. } = input else {
+        return None;
+    };
+    *trace_id = trace_id.filter(|&id| trace_enabled && id != 0);
+    trace_id.map(|_| Instant::now())
 }
 
 fn parse_input(text: &str, native: bool) -> Option<Input> {
@@ -286,13 +305,44 @@ async fn send_changes(
             } else {
                 old.map(Arc::as_ref)
             };
-            let bytes = regions::encode(frame, base);
-            socket.send(Message::Binary(bytes.into())).await?;
+            send_regions(socket, id, frame, base, rendering.trace).await?;
         } else {
             let frame = frame.clone();
             let message = tokio::task::spawn_blocking(move || legacy_frame(&frame)).await??;
             socket.send(message).await?;
         }
+    }
+    Ok(())
+}
+
+async fn send_regions(
+    socket: &mut Output,
+    connection: u64,
+    frame: &Frame,
+    base: Option<&Frame>,
+    trace_enabled: bool,
+) -> anyhow::Result<()> {
+    if let Some(trace) = frame.trace.as_ref().filter(|_| trace_enabled) {
+        let packetize_started = Instant::now();
+        let bytes = regions::encode(frame, base, Some(trace.id));
+        let size = bytes.len();
+        let send_started = Instant::now();
+        socket.send(Message::Binary(bytes.into())).await?;
+        let sent = Instant::now();
+        eprintln!(
+            "wayland_trace_send connection={connection} frame={} window={} surface={} bytes={size} encoded_to_packet_ms={:.3} packetize_ms={:.3} send_start_ms={:.3} send_return_ms={:.3} socket_send_ms={:.3}",
+            trace.id,
+            frame.id,
+            frame.surface,
+            (packetize_started - trace.encoded_at).as_secs_f64() * 1_000.0,
+            (send_started - packetize_started).as_secs_f64() * 1_000.0,
+            crate::trace::ms(send_started),
+            crate::trace::ms(sent),
+            (sent - send_started).as_secs_f64() * 1_000.0,
+        );
+    } else {
+        let bytes = regions::encode(frame, base, None);
+        socket.send(Message::Binary(bytes.into())).await?;
     }
     Ok(())
 }
@@ -354,6 +404,7 @@ mod tests {
                 height: 3,
                 scale,
                 popup: true,
+                trace: None,
                 tiles: vec![],
                 pixels: Arc::new(vec![0; 24 * usize::from(scale).pow(2)]),
             };
@@ -374,6 +425,24 @@ mod tests {
                 (2 * u32::from(scale), 3 * u32::from(scale))
             );
         }
+    }
+
+    #[test]
+    fn scroll_trace_requires_negotiation_and_a_nonzero_input_id() {
+        let message = |trace_id| {
+            parse_input(
+                &format!(
+                    r#"{{"type":"scroll","id":1,"x":2,"y":3,"delta_y":1,"trace_id":{trace_id}}}"#
+                ),
+                true,
+            )
+            .expect("valid scroll input")
+        };
+        let mut disabled = message(42);
+        assert!(scroll_received_at(&mut disabled, false).is_none());
+        assert!(matches!(disabled, Input::Scroll { trace_id: None, .. }));
+        assert!(scroll_received_at(&mut message(0), true).is_none());
+        assert!(scroll_received_at(&mut message(42), true).is_some());
     }
 
     #[test]

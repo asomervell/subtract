@@ -6,7 +6,7 @@ const HEADER_BYTES: usize = 32;
 const TILE_HEADER_BYTES: usize = 20;
 
 /// Encodes one surface update against the most recent frame sent to this client.
-pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
+pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>, trace_id: Option<u64>) -> Vec<u8> {
     let base = previous.filter(|old| {
         (old.width, old.height, old.scale) == (frame.width, frame.height, frame.scale)
     });
@@ -21,15 +21,17 @@ pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
         .map(|(_, tile)| tile)
         .collect();
     let size = HEADER_BYTES
+        + trace_id.map_or(0, |_| size_of::<u64>())
         + tiles
             .iter()
             .map(|tile| TILE_HEADER_BYTES + tile.png.len())
             .sum::<usize>();
     let mut message = Vec::with_capacity(size);
-    let (magic, scale) = if frame.scale == 2 {
-        (b"SRG2", 2)
-    } else {
-        (b"SRG1", 0)
+    let (magic, scale) = match (frame.scale, trace_id.is_some()) {
+        (2, false) => (b"SRG2", 2),
+        (2, true) => (b"SRT2", 2),
+        (_, false) => (b"SRG1", 0),
+        (_, true) => (b"SRT1", 0),
     };
     message.extend_from_slice(magic);
     message.extend_from_slice(&frame.id.to_be_bytes());
@@ -48,6 +50,9 @@ pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
         message.extend_from_slice(&tile.height.to_be_bytes());
         message.extend_from_slice(&(tile.png.len() as u32).to_be_bytes());
         message.extend_from_slice(&tile.png);
+    }
+    if let Some(trace_id) = trace_id {
+        message.extend_from_slice(&trace_id.to_be_bytes());
     }
     message
 }
@@ -77,6 +82,7 @@ mod tests {
             height: 128,
             scale: 1,
             popup: true,
+            trace: None,
             tiles,
             pixels: Arc::default(),
         }
@@ -88,16 +94,16 @@ mod tests {
         let right = tile(128, 2);
         let old = frame(vec![left.clone(), right]);
         let changed = frame(vec![left, tile(128, 3)]);
-        let first = encode(&changed, None);
+        let first = encode(&changed, None, None);
         assert_eq!(&first[..4], b"SRG1");
         assert_eq!(&first[12..16], &(-3_i32).to_be_bytes());
         assert_eq!(&first[28..32], &[3, 0, 0, 2]);
         assert_eq!(first.len(), HEADER_BYTES + 2 * (TILE_HEADER_BYTES + 1));
-        let partial = encode(&changed, Some(&old));
+        let partial = encode(&changed, Some(&old), None);
         assert_eq!(&partial[28..32], &[1, 0, 0, 1]);
         assert_eq!(&partial[32..36], &128_u32.to_be_bytes());
         assert_eq!(&partial[52..], &[3]);
-        assert_eq!(encode(&changed, Some(&changed)).len(), HEADER_BYTES);
+        assert_eq!(encode(&changed, Some(&changed), None).len(), HEADER_BYTES);
     }
 
     #[test]
@@ -105,7 +111,7 @@ mod tests {
         let old = frame(vec![tile(0, 1)]);
         let mut scaled = frame(vec![tile(384, 2)]);
         scaled.scale = 2;
-        let message = encode(&scaled, Some(&old));
+        let message = encode(&scaled, Some(&old), None);
         assert_eq!(&message[..4], b"SRG2");
         assert_eq!(&message[12..16], &(-3_i32).to_be_bytes());
         assert_eq!(&message[16..20], &4_i32.to_be_bytes());
@@ -113,6 +119,19 @@ mod tests {
         assert_eq!(&message[24..28], &128_i32.to_be_bytes());
         assert_eq!(&message[28..32], &[3, 2, 0, 1]);
         assert_eq!(&message[32..36], &384_u32.to_be_bytes());
-        assert_eq!(&encode(&scaled, Some(&scaled))[28..32], &[1, 2, 0, 0]);
+        assert_eq!(&encode(&scaled, Some(&scaled), None)[28..32], &[1, 2, 0, 0]);
+    }
+
+    #[test]
+    fn trace_id_uses_a_versioned_magic_and_keeps_the_tile_payload_identical() {
+        let mut traced = frame(vec![tile(0, 1)]);
+        for (scale, magic) in [(1, b"SRT1"), (2, b"SRT2")] {
+            traced.scale = scale;
+            let regular = encode(&traced, None, None);
+            let instrumented = encode(&traced, None, Some(83));
+            assert_eq!(&instrumented[..4], magic);
+            assert_eq!(&instrumented[4..regular.len()], &regular[4..]);
+            assert_eq!(&instrumented[regular.len()..], &83_u64.to_be_bytes());
+        }
     }
 }

@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 use serde::{Deserialize, Serialize};
 use subtract_scene::Scene;
@@ -36,9 +36,17 @@ pub(crate) struct Frame {
     pub scale: u8,
     pub popup: bool,
     #[serde(skip)]
+    pub(crate) trace: Option<FrameTrace>,
+    #[serde(skip)]
     pub tiles: Vec<Arc<Tile>>,
     #[serde(skip)]
     pub pixels: Arc<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrameTrace {
+    pub(crate) id: u64,
+    pub(crate) encoded_at: Instant,
 }
 
 impl Frame {
@@ -154,6 +162,8 @@ pub(crate) enum Input {
         x: f64,
         y: f64,
         delta_y: f64,
+        #[serde(default)]
+        trace_id: Option<u64>,
     },
     Resize {
         id: u32,
@@ -170,6 +180,6 @@ pub(crate) enum Input {
 #[derive(Debug)]
 pub(crate) enum Control {
     Attach { id: u64, native: bool },
-    Input(u64, Input),
+    Input(u64, Input, Option<Instant>),
     Detach(u64),
 }

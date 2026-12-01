@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Instant};
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
@@ -44,14 +44,20 @@ impl BrowserSeat {
                 self.release(desktop, time);
                 self.controller = None;
             }
-            Control::Input(id, input) if self.controller == Some(id) => {
-                self.input(desktop, input, time)
+            Control::Input(connection, input, received) if self.controller == Some(connection) => {
+                self.input(desktop, input, time, received.map(|at| (connection, at)))
             }
             _ => {}
         }
     }
 
-    fn input(&mut self, desktop: &mut Desktop, input: Input, time: u32) {
+    fn input(
+        &mut self,
+        desktop: &mut Desktop,
+        input: Input,
+        time: u32,
+        trace: Option<(u64, Instant)>,
+    ) {
         match input {
             Input::DismissPopups => desktop.close_popups(),
             Input::CloseWindow { id } => desktop.close_window(id),
@@ -100,8 +106,18 @@ impl BrowserSeat {
                 }
             }
             Input::Key { id, code, pressed } => self.key(desktop, id, &code, pressed, time),
-            Input::Scroll { id, x, y, delta_y } => {
-                self.scroll(desktop, id, (x, y).into(), delta_y, time)
+            Input::Scroll {
+                id,
+                x,
+                y,
+                delta_y,
+                trace_id,
+            } => {
+                if self.scroll(desktop, id, (x, y).into(), delta_y, time)
+                    && let Some(((connection, received), input)) = trace.zip(trace_id)
+                {
+                    desktop.trace_scroll(id, connection, input, received);
+                }
             }
             Input::Resize { id, width, height } => desktop.resize_window(id, width, height),
             _ => {}
@@ -115,20 +131,22 @@ impl BrowserSeat {
         location: Point<f64, Logical>,
         delta_y: f64,
         time: u32,
-    ) {
+    ) -> bool {
         if !delta_y.is_finite() || delta_y == 0.0 || desktop.hit(id, location).is_none() {
-            return;
+            return false;
         }
         self.motion(desktop, id, location, time);
-        if let Some(pointer) = desktop.seat.get_pointer() {
-            pointer.axis(
-                desktop,
-                AxisFrame::new(time)
-                    .source(AxisSource::Continuous)
-                    .value(Axis::Vertical, delta_y.clamp(-2048.0, 2048.0)),
-            );
-            pointer.frame(desktop);
-        }
+        let Some(pointer) = desktop.seat.get_pointer() else {
+            return false;
+        };
+        pointer.axis(
+            desktop,
+            AxisFrame::new(time)
+                .source(AxisSource::Continuous)
+                .value(Axis::Vertical, delta_y.clamp(-2048.0, 2048.0)),
+        );
+        pointer.frame(desktop);
+        true
     }
 
     fn key(&mut self, desktop: &mut Desktop, id: u32, code: &str, pressed: bool, time: u32) {

@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    num::NonZeroU64,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -45,6 +46,10 @@ impl Latency {
         self.response = None;
     }
 
+    pub(crate) fn next_scroll_id(&self) -> u64 {
+        self.scroll.next_input_id()
+    }
+
     pub(crate) fn scrolled(&mut self, window: u32, queued: bool, time: Instant) {
         let input = self.scroll.record_input(queued, time);
         eprintln!(
@@ -55,6 +60,9 @@ impl Latency {
     }
 
     pub(crate) fn updated(&mut self, frame: &Frame, timing: UpdateTiming, upload_in: Duration) {
+        if let Some(trace_id) = frame.trace_id {
+            trace_client_frame(frame, trace_id, &timing, upload_in);
+        }
         self.scroll.updated(frame, &timing, upload_in);
         let Some(press) = self.press else { return };
         let Some(elapsed) = timing.received.checked_duration_since(press.time) else {
@@ -129,6 +137,8 @@ struct ScrollBatch {
     new_inputs: usize,
     first_receive: Instant,
     last_receive: Instant,
+    first_frame: Option<NonZeroU64>,
+    last_frame: Option<NonZeroU64>,
     updates: usize,
     regions: usize,
     pixels: u64,
@@ -147,8 +157,12 @@ impl ScrollTrace {
         self.last_receive = None;
     }
 
+    fn next_input_id(&self) -> u64 {
+        self.input_id + 1
+    }
+
     fn record_input(&mut self, queued: bool, time: Instant) -> ScrollInput {
-        self.input_id += 1;
+        self.input_id = self.next_input_id();
         let input = ScrollInput {
             id: self.input_id,
             time,
@@ -200,6 +214,8 @@ impl ScrollTrace {
             new_inputs: 0,
             first_receive: received,
             last_receive: received,
+            first_frame: frame.trace_id,
+            last_frame: frame.trace_id,
             updates: 0,
             regions: 0,
             pixels: 0,
@@ -211,6 +227,10 @@ impl ScrollTrace {
         batch.last_input = latest;
         batch.new_inputs += new_inputs;
         batch.last_receive = received;
+        if let Some(trace_id) = frame.trace_id {
+            batch.first_frame.get_or_insert(trace_id);
+            batch.last_frame = Some(trace_id);
+        }
         batch.updates += 1;
         batch.regions += frame.regions.len();
         batch.pixels += frame
@@ -230,7 +250,7 @@ impl ScrollTrace {
         };
         self.submission_id += 1;
         eprintln!(
-            "wayland_scroll_present window={window} submission={} at_ms={:.2} first_candidate_input={} last_candidate_input={} new_inputs={} updates={} submit_gap_ms={} receive_gap_ms={} first_input_to_receive_ms={:.2} last_input_to_receive_ms={:.2} first_receive_to_submit_ms={:.2} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2} draw_submit_ms={:.2} regions={} pixels={} encoded_bytes={}",
+            "wayland_scroll_present window={window} submission={} at_ms={:.2} first_candidate_input={} last_candidate_input={} new_inputs={} updates={} submit_gap_ms={} receive_gap_ms={} first_input_to_receive_ms={:.2} last_input_to_receive_ms={:.2} first_receive_to_submit_ms={:.2} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2} draw_submit_ms={:.2} regions={} pixels={} encoded_bytes={} first_frame={} last_frame={}",
             self.submission_id,
             trace_timestamp(now),
             batch.first_input.id,
@@ -249,10 +269,39 @@ impl ScrollTrace {
             batch.regions,
             batch.pixels,
             batch.encoded_bytes,
+            frame_label(batch.first_frame),
+            frame_label(batch.last_frame),
         );
         self.last_submission = Some(now);
         self.last_receive = Some(batch.last_receive);
     }
+}
+
+fn trace_client_frame(
+    frame: &Frame,
+    trace_id: NonZeroU64,
+    timing: &UpdateTiming,
+    upload_in: Duration,
+) {
+    eprintln!(
+        "wayland_trace_client_frame frame={trace_id} window={} surface={} received_ms={:.2} width={} height={} scale={} popup={} regions={} encoded_bytes={} decode_queue_ms={:.2} decode_ms={:.2} upload_ms={:.2}",
+        frame.id,
+        frame.surface,
+        trace_timestamp(timing.received),
+        frame.width,
+        frame.height,
+        frame.scale,
+        frame.popup,
+        frame.regions.len(),
+        timing.encoded_bytes,
+        ms(timing.decode_queued_for),
+        ms(timing.decoded_in),
+        ms(upload_in),
+    );
+}
+
+fn frame_label(frame: Option<NonZeroU64>) -> String {
+    frame.map_or_else(|| "none".to_owned(), |id| id.to_string())
 }
 
 fn cadence(previous: Option<Instant>, now: Instant) -> String {
@@ -265,9 +314,14 @@ fn cadence(previous: Option<Instant>, now: Instant) -> String {
         )
 }
 
-fn trace_timestamp(now: Instant) -> f64 {
+pub(crate) fn trace_timestamp(now: Instant) -> f64 {
     static STARTED: OnceLock<Instant> = OnceLock::new();
-    ms(now.duration_since(*STARTED.get_or_init(|| now)))
+    let started = *STARTED.get_or_init(|| now);
+    if let Some(elapsed) = now.checked_duration_since(started) {
+        ms(elapsed)
+    } else {
+        -ms(started.duration_since(now))
+    }
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -294,6 +348,7 @@ mod tests {
             scale: 2,
             popup: true,
             reset: false,
+            trace_id: NonZeroU64::new(712),
             regions: vec![Region {
                 x: 0,
                 y: 0,
@@ -309,7 +364,9 @@ mod tests {
             encoded_bytes: 40,
         };
 
+        let wire_input = scroll.next_input_id();
         let first = scroll.record_input(true, at(10));
+        assert_eq!(wire_input, first.id);
         scroll.record_input(false, at(20));
         let latest = scroll.record_input(true, at(30));
         scroll.updated(&frame, &timing(15), Duration::from_millis(1));
@@ -322,6 +379,7 @@ mod tests {
             batch.first_input.id == first.id && batch.last_input.id == first.id
         }));
 
+        frame.trace_id = NonZeroU64::new(744);
         scroll.updated(&frame, &timing(40), Duration::from_millis(1));
         let batch = scroll.batch.take().expect("paired two raster updates");
         assert_eq!(batch.last_input.id, latest.id);
@@ -330,6 +388,8 @@ mod tests {
         assert_eq!(batch.encoded_bytes, 80);
         assert_eq!(batch.pixels, 12);
         assert_eq!(batch.decode_queued_for, Duration::from_millis(4));
+        assert_eq!(batch.first_frame, NonZeroU64::new(712));
+        assert_eq!(batch.last_frame, NonZeroU64::new(744));
 
         scroll.updated(&frame, &timing(50), Duration::ZERO);
         assert_eq!(scroll.batch.take().expect("trailing update").new_inputs, 0);
@@ -354,6 +414,7 @@ mod tests {
             scale: 1,
             popup: false,
             reset: false,
+            trace_id: None,
             regions: Vec::new(),
         };
         let timing = || UpdateTiming {

@@ -5,6 +5,7 @@ mod file_transfer;
 mod input;
 mod regions;
 mod session;
+mod trace;
 mod transfer_protocol;
 mod web;
 
