@@ -49,6 +49,7 @@ fi
 if [[ "$SUBTRACT_COSMIC_MODE" != desktop ]]; then
     export SUBTRACT_HEADER_INSET=80
     export SUBTRACT_HOST_GLASS=1
+    /usr/local/bin/subtract-update-window-translucency "$XDG_CONFIG_HOME"
     # These profiles use the Subtract themes installed in this image. Migrate
     # the previous defaults while preserving manually selected icon themes.
     for mode in Light Dark; do

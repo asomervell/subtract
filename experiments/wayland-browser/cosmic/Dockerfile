@@ -69,6 +69,7 @@ COPY experiments/wayland-browser/cosmic/com.subtractos.OhMyPi.desktop /usr/share
 COPY experiments/wayland-browser/cosmic/window-controls.json /app/web/workspace-assets/window-controls.json
 COPY experiments/wayland-browser/cosmic/integrated-headers.json /app/web/workspace-assets/integrated-headers.json
 COPY --chmod=755 experiments/wayland-browser/cosmic/session.sh /usr/local/bin/subtract-cosmic-session
+COPY --chmod=755 experiments/wayland-browser/cosmic/update-window-translucency.sh /usr/local/bin/subtract-update-window-translucency
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-components.sh /usr/local/bin/subtract-cosmic-components
 COPY --chmod=755 experiments/wayland-browser/cosmic/health.sh /usr/local/bin/subtract-cosmic-health
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-grok-bot.sh /usr/local/bin/subtract-grok-bot
