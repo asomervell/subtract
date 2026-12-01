@@ -30,7 +30,7 @@ impl WindowInput {
         window: &Window,
         size: (u32, u32),
         event: WindowEvent,
-    ) {
+    ) -> Option<u8> {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let cursor = position.to_logical(window.scale_factor());
@@ -44,15 +44,18 @@ impl WindowInput {
                     }
                 }
             }
-            WindowEvent::CursorLeft { .. } => connection.send(Input::PointerLeave { id }),
+            WindowEvent::CursorLeft { .. } => {
+                connection.send(Input::PointerLeave { id });
+            }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.button(id, connection, button, state)
+                return self.button(id, connection, button, state);
             }
             WindowEvent::KeyboardInput { event, .. } => self.key(id, connection, &event),
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => self.blur(id, connection),
             _ => {}
         }
+        None
     }
 
     pub(crate) fn blur(&mut self, id: u32, connection: &Connection) {
@@ -108,33 +111,35 @@ impl WindowInput {
         connection: &Connection,
         button: MouseButton,
         state: ElementState,
-    ) {
+    ) -> Option<u8> {
         let button = match button {
             MouseButton::Left => 0,
             MouseButton::Middle => 1,
             MouseButton::Right => 2,
-            _ => return,
+            _ => return None,
         };
-        let Some((x, y)) = self.point else { return };
+        let (x, y) = self.point?;
         let pressed = state == ElementState::Pressed;
         let changed = if pressed {
             self.buttons.insert(button)
         } else {
             self.buttons.remove(&button)
         };
-        if changed {
-            if button == 0 {
-                self.primary_press = if pressed { self.cursor } else { None };
-                self.drag_anchor = None;
-            }
-            connection.send(Input::PointerButton {
-                id,
-                x,
-                y,
-                button,
-                pressed,
-            });
+        if !changed {
+            return None;
         }
+        if button == 0 {
+            self.primary_press = if pressed { self.cursor } else { None };
+            self.drag_anchor = None;
+        }
+        let forwarded = connection.send(Input::PointerButton {
+            id,
+            x,
+            y,
+            button,
+            pressed,
+        });
+        (forwarded && pressed && button != 1).then_some(button)
     }
 
     fn key(&mut self, id: u32, connection: &Connection, event: &KeyEvent) {

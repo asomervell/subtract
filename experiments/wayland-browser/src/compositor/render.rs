@@ -1,7 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use anyhow::{Result, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -20,13 +19,17 @@ use smithay::{
     wayland::compositor::{SurfaceAttributes, TraversalAction, with_surface_tree_downward},
 };
 
-use super::{Desktop, Layer, title};
-use crate::session::{Frame, Snapshot, Window};
+use super::{
+    Desktop, Layer,
+    encode::{RawFrame, RawSnapshot},
+    title,
+};
+use crate::session::Window;
 
 pub(super) fn refresh(
     desktop: &mut Desktop,
     renderer: &mut PixmanRenderer,
-    snapshot: &mut Snapshot,
+    snapshot: &mut RawSnapshot,
 ) -> bool {
     if desktop.dirty.is_empty() && !desktop.layout_changed {
         return false;
@@ -56,24 +59,23 @@ pub(super) fn refresh(
         }
         let previous = snapshot.frames.get(&layer.id);
         let dirty = desktop.dirty.contains(&layer.surface.id());
-        if !dirty
-            && previous.is_some_and(|old| {
-                old.x == bounds.loc.x
-                    && old.y == bounds.loc.y
-                    && old.width == bounds.size.w
-                    && old.height == bounds.size.h
-            })
-        {
-            continue;
-        }
-        match paint(renderer, &layer, bounds) {
-            Ok(frame) => {
-                if previous
-                    .is_none_or(|old| old.png != frame.png || old.x != frame.x || old.y != frame.y)
-                {
-                    snapshot.frames.insert(layer.id, Arc::new(frame));
-                    changed = true;
+        let capture = match previous {
+            Some(old) if !dirty && old.width == bounds.size.w && old.height == bounds.size.h => {
+                if old.x == bounds.loc.x && old.y == bounds.loc.y {
+                    continue;
                 }
+                Ok(RawFrame {
+                    x: bounds.loc.x,
+                    y: bounds.loc.y,
+                    ..old.as_ref().clone()
+                })
+            }
+            _ => paint(renderer, &layer, bounds),
+        };
+        match capture {
+            Ok(frame) => {
+                snapshot.frames.insert(layer.id, Arc::new(frame));
+                changed = true;
             }
             Err(error) => eprintln!("render Wayland layer {}: {error:#}", layer.id),
         }
@@ -94,7 +96,7 @@ fn paint(
     renderer: &mut PixmanRenderer,
     layer: &Layer,
     bounds: Rectangle<i32, Logical>,
-) -> Result<Frame> {
+) -> Result<RawFrame> {
     let (width, height) = (bounds.size.w, bounds.size.h);
     ensure!(
         width <= 2048 && height <= 2048,
@@ -126,21 +128,7 @@ fn paint(
         Rectangle::from_size((width, height).into()),
         format,
     )?;
-    let mut pixels = renderer.map_texture(&mapping)?.to_vec();
-    for color in pixels.as_chunks_mut::<4>().0 {
-        let alpha = u16::from(color[3]);
-        if alpha != 0 && alpha != 255 {
-            for channel in &mut color[..3] {
-                *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
-            }
-        }
-    }
-    let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, width as u32, height as u32);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_compression(png::Compression::Fast);
-    encoder.write_header()?.write_image_data(&pixels)?;
-    Ok(Frame {
+    Ok(RawFrame {
         id: layer.window,
         surface: layer.id,
         x: bounds.loc.x,
@@ -148,7 +136,7 @@ fn paint(
         width,
         height,
         popup: layer.popup,
-        png: STANDARD.encode(png),
+        pixels: Arc::new(renderer.map_texture(&mapping)?.to_vec()),
     })
 }
 

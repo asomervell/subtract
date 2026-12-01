@@ -1,5 +1,8 @@
 mod clipboard;
+mod encode;
 mod render;
+
+pub(crate) use encode::unpremultiply;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -455,19 +458,21 @@ pub(crate) fn run(
     let mut desktop = Desktop::new(&handle)?;
     let mut renderer = PixmanRenderer::new().context("initialize Pixman renderer")?;
     let mut apps = launch_demos(runtime.path(), &socket)?;
+    let captures = encode::start(updates)?;
     eprintln!("Wayland socket {}", socket.display());
 
     let _ = ready.send(());
     let started = Instant::now();
-    let mut snapshot = Snapshot::default();
+    let mut snapshot = encode::RawSnapshot::default();
     let mut seat = BrowserSeat::default();
-    while !inputs.is_closed() {
+    while !inputs.is_closed() && !captures.is_closed() {
         accept_clients(&listener, &mut handle)?;
         display.dispatch_clients(&mut desktop)?;
         let time = started.elapsed().as_millis() as u32;
         for input in std::iter::from_fn(|| inputs.try_recv().ok()).take(256) {
             seat.handle(&mut desktop, input, time);
         }
+        display.flush_clients()?;
         for app in &mut apps {
             if let Some(status) = app.0.try_wait().context("poll Wayland demo process")?
                 && !status.success()
@@ -485,7 +490,7 @@ pub(crate) fn run(
             changed = true;
         }
         if changed {
-            updates.send_replace(snapshot.clone());
+            captures.send_replace(snapshot.clone());
         }
         for layer in desktop.layers() {
             render::send_callbacks(&layer.surface, time);

@@ -1,0 +1,94 @@
+use std::sync::Arc;
+
+use crate::session::Frame;
+
+const HEADER_BYTES: usize = 32;
+const TILE_HEADER_BYTES: usize = 20;
+
+/// Encodes one surface update against the most recent frame sent to this client.
+pub(crate) fn encode(frame: &Frame, previous: Option<&Frame>) -> Vec<u8> {
+    let base = previous.filter(|old| old.width == frame.width && old.height == frame.height);
+    let tiles: Vec<_> = frame
+        .tiles
+        .iter()
+        .enumerate()
+        .filter(|(index, tile)| {
+            base.and_then(|old| old.tiles.get(*index))
+                .is_none_or(|old| !Arc::ptr_eq(old, tile))
+        })
+        .map(|(_, tile)| tile)
+        .collect();
+    let size = HEADER_BYTES
+        + tiles
+            .iter()
+            .map(|tile| TILE_HEADER_BYTES + tile.png.len())
+            .sum::<usize>();
+    let mut message = Vec::with_capacity(size);
+    message.extend_from_slice(b"SRG1");
+    message.extend_from_slice(&frame.id.to_be_bytes());
+    message.extend_from_slice(&frame.surface.to_be_bytes());
+    message.extend_from_slice(&frame.x.to_be_bytes());
+    message.extend_from_slice(&frame.y.to_be_bytes());
+    message.extend_from_slice(&frame.width.to_be_bytes());
+    message.extend_from_slice(&frame.height.to_be_bytes());
+    message.push(u8::from(frame.popup) | (u8::from(base.is_none()) << 1));
+    message.push(0);
+    message.extend_from_slice(&(tiles.len() as u16).to_be_bytes());
+    for tile in tiles {
+        message.extend_from_slice(&tile.x.to_be_bytes());
+        message.extend_from_slice(&tile.y.to_be_bytes());
+        message.extend_from_slice(&tile.width.to_be_bytes());
+        message.extend_from_slice(&tile.height.to_be_bytes());
+        message.extend_from_slice(&(tile.png.len() as u32).to_be_bytes());
+        message.extend_from_slice(&tile.png);
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Tile;
+
+    fn tile(x: u32, marker: u8) -> Arc<Tile> {
+        Arc::new(Tile {
+            x,
+            y: 0,
+            width: 128,
+            height: 128,
+            png: vec![marker],
+        })
+    }
+
+    fn frame(tiles: Vec<Arc<Tile>>) -> Frame {
+        Frame {
+            id: 1,
+            surface: 2,
+            x: -3,
+            y: 4,
+            width: 256,
+            height: 128,
+            popup: true,
+            tiles,
+            pixels: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn sends_complete_reset_and_only_regions_missing_from_the_client_base() {
+        let left = tile(0, 1);
+        let right = tile(128, 2);
+        let old = frame(vec![left.clone(), right]);
+        let changed = frame(vec![left, tile(128, 3)]);
+        let first = encode(&changed, None);
+        assert_eq!(&first[..4], b"SRG1");
+        assert_eq!(&first[12..16], &(-3_i32).to_be_bytes());
+        assert_eq!(&first[28..32], &[3, 0, 0, 2]);
+        assert_eq!(first.len(), HEADER_BYTES + 2 * (TILE_HEADER_BYTES + 1));
+        let partial = encode(&changed, Some(&old));
+        assert_eq!(&partial[28..32], &[1, 0, 0, 1]);
+        assert_eq!(&partial[32..36], &128_u32.to_be_bytes());
+        assert_eq!(&partial[52..], &[3]);
+        assert_eq!(encode(&changed, Some(&changed)).len(), HEADER_BYTES);
+    }
+}

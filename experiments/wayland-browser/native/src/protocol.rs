@@ -10,6 +10,8 @@ const MAX_SURFACE_SIZE: u32 = 2048;
 const MAX_PNG_BYTES: usize = 20 * 1024 * 1024;
 const MAX_WINDOWS: usize = 128;
 const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+const REGION_SIZE: u32 = 128;
+const MAX_REGIONS: usize = (MAX_SURFACE_SIZE / REGION_SIZE).pow(2) as usize;
 
 #[derive(Debug)]
 pub(crate) enum Update {
@@ -39,6 +41,16 @@ pub(crate) struct Frame {
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) popup: bool,
+    pub(crate) reset: bool,
+    pub(crate) regions: Vec<Region>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Region {
+    pub(crate) x: u32,
+    pub(crate) y: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     pub(crate) rgba: Vec<u8>,
 }
 
@@ -99,17 +111,7 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
             }
             Ok(Update::State { windows })
         }
-        WireUpdate::Frame(frame) => Ok(Update::Frame(Frame {
-            id: frame.id,
-            surface: frame.surface,
-            x: frame.x,
-            y: frame.y,
-            width: frame.width,
-            height: frame.height,
-            popup: frame.popup,
-            rgba: decode_png(&frame.png, frame.width, frame.height)
-                .with_context(|| format!("decode remote surface {}", frame.surface))?,
-        })),
+        WireUpdate::Frame(frame) => Ok(Update::Frame(decode_legacy_frame(frame)?)),
         WireUpdate::RemoveSurface { id, surface } => Ok(Update::RemoveSurface { id, surface }),
         WireUpdate::ClipboardText { text } => {
             ensure!(
@@ -122,6 +124,120 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
     }
 }
 
+fn decode_legacy_frame(frame: WireFrame) -> Result<Frame> {
+    validate_size(frame.width, frame.height)?;
+    ensure!(
+        frame.png.len() <= MAX_PNG_BYTES.div_ceil(3) * 4,
+        "encoded PNG exceeds the frame limit"
+    );
+    let bytes = STANDARD.decode(&frame.png).context("decode frame Base64")?;
+    Ok(Frame {
+        id: frame.id,
+        surface: frame.surface,
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+        popup: frame.popup,
+        reset: true,
+        regions: vec![Region {
+            x: 0,
+            y: 0,
+            width: frame.width,
+            height: frame.height,
+            rgba: decode_png(&bytes, frame.width, frame.height)
+                .with_context(|| format!("decode remote surface {}", frame.surface))?,
+        }],
+    })
+}
+
+pub(crate) fn decode_regions(message: &[u8]) -> Result<Update> {
+    let mut payload = message
+        .strip_prefix(b"SRG1")
+        .context("unsupported binary surface update")?;
+    let id = read_u32(&mut payload)?;
+    let surface = read_u32(&mut payload)?;
+    let x = read_u32(&mut payload)? as i32;
+    let y = read_u32(&mut payload)? as i32;
+    let width = read_u32(&mut payload)?;
+    let height = read_u32(&mut payload)?;
+    validate_size(width, height)?;
+    let (&[flags, reserved, count_hi, count_lo], mut payload) = payload
+        .split_first_chunk::<4>()
+        .context("truncated surface flags and region count")?;
+    ensure!(flags & !0b11 == 0 && reserved == 0, "invalid surface flags");
+    let reset = flags & 0b10 != 0;
+    let popup = flags & 0b01 != 0;
+    let count = usize::from(u16::from_be_bytes([count_hi, count_lo]));
+    let regions = read_regions(&mut payload, width, height, count, reset)?;
+    ensure!(payload.is_empty(), "unexpected bytes after surface regions");
+    Ok(Update::Frame(Frame {
+        id,
+        surface,
+        x,
+        y,
+        width,
+        height,
+        popup,
+        reset,
+        regions,
+    }))
+}
+
+fn read_regions(
+    payload: &mut &[u8],
+    width: u32,
+    height: u32,
+    count: usize,
+    reset: bool,
+) -> Result<Vec<Region>> {
+    let columns = width.div_ceil(REGION_SIZE);
+    let available = (columns * height.div_ceil(REGION_SIZE)) as usize;
+    ensure!(count <= available, "surface region count exceeds its grid");
+    ensure!(!reset || count == available, "incomplete surface reset");
+    let mut changed = [false; MAX_REGIONS];
+    let mut regions = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = read_u32(payload)?;
+        let y = read_u32(payload)?;
+        let region_width = read_u32(payload)?;
+        let region_height = read_u32(payload)?;
+        let len = read_u32(payload)? as usize;
+        ensure!(
+            x < width
+                && y < height
+                && x % REGION_SIZE == 0
+                && y % REGION_SIZE == 0
+                && region_width == (width - x).min(REGION_SIZE)
+                && region_height == (height - y).min(REGION_SIZE),
+            "invalid region geometry for its surface grid"
+        );
+        let index = (y / REGION_SIZE * columns + x / REGION_SIZE) as usize;
+        ensure!(!changed[index], "duplicate surface region");
+        changed[index] = true;
+        let (png, rest) = payload
+            .split_at_checked(len)
+            .context("truncated region PNG")?;
+        *payload = rest;
+        regions.push(Region {
+            x,
+            y,
+            width: region_width,
+            height: region_height,
+            rgba: decode_png(png, region_width, region_height).context("decode surface region")?,
+        });
+    }
+    Ok(regions)
+}
+
+fn read_u32(payload: &mut &[u8]) -> Result<u32> {
+    let (bytes, rest) = payload
+        .split_first_chunk::<4>()
+        .context("truncated surface update")?;
+    *payload = rest;
+    Ok(u32::from_be_bytes(*bytes))
+}
+
 fn validate_size(width: u32, height: u32) -> Result<()> {
     ensure!(
         (1..=MAX_SURFACE_SIZE).contains(&width) && (1..=MAX_SURFACE_SIZE).contains(&height),
@@ -130,13 +246,8 @@ fn validate_size(width: u32, height: u32) -> Result<()> {
     Ok(())
 }
 
-fn decode_png(encoded: &str, width: u32, height: u32) -> Result<Vec<u8>> {
-    validate_size(width, height)?;
-    ensure!(
-        encoded.len() <= MAX_PNG_BYTES.div_ceil(3) * 4,
-        "encoded PNG exceeds the frame limit"
-    );
-    let bytes = STANDARD.decode(encoded).context("decode frame Base64")?;
+fn decode_png(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    ensure!(bytes.len() <= MAX_PNG_BYTES, "PNG exceeds the frame limit");
     let limits = png::Limits {
         bytes: MAX_PNG_BYTES,
     };
@@ -167,15 +278,19 @@ mod tests {
 
     use super::*;
 
-    fn test_frame() -> serde_json::Value {
+    fn test_png(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
         let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, 2, 1);
+        let mut encoder = png::Encoder::new(&mut png, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder
             .write_header()
             .expect("encode sample PNG header")
-            .write_image_data(&[255, 0, 0, 128, 0, 128, 0, 255])
+            .write_image_data(rgba)
             .expect("encode sample PNG pixels");
+        png
+    }
+
+    fn test_frame() -> serde_json::Value {
         json!({
             "type": "frame",
             "id": 2,
@@ -185,8 +300,83 @@ mod tests {
             "width": 2,
             "height": 1,
             "popup": true,
-            "png": STANDARD.encode(png)
+            "png": STANDARD.encode(test_png(2, 1, &[255, 0, 0, 128, 0, 128, 0, 255]))
         })
+    }
+
+    fn region_header(flags: u8, count: u16) -> Vec<u8> {
+        let mut message = b"SRG1".to_vec();
+        for value in [2_u32, 4, (-12_i32) as u32, 65, 129, 1] {
+            message.extend_from_slice(&value.to_be_bytes());
+        }
+        message.extend_from_slice(&[flags, 0]);
+        message.extend_from_slice(&count.to_be_bytes());
+        message
+    }
+
+    fn push_region(message: &mut Vec<u8>, x: u32, width: u32, rgba: &[u8]) {
+        let png = test_png(width, 1, rgba);
+        for value in [x, 0, width, 1, png.len() as u32] {
+            message.extend_from_slice(&value.to_be_bytes());
+        }
+        message.extend_from_slice(&png);
+    }
+
+    #[test]
+    fn decodes_a_partial_edge_region_and_a_geometry_only_update() {
+        let mut message = region_header(0b01, 1);
+        push_region(&mut message, 128, 1, &[18, 180, 10, 255]);
+        let Update::Frame(frame) = decode_regions(&message).expect("decode popup edge update")
+        else {
+            panic!("expected binary popup frame");
+        };
+        assert_eq!((frame.id, frame.surface, frame.x, frame.y), (2, 4, -12, 65));
+        assert!(frame.popup && !frame.reset);
+        assert_eq!((frame.width, frame.height), (129, 1));
+        let region = &frame.regions[0];
+        assert_eq!(
+            (region.x, region.y, region.width, region.height),
+            (128, 0, 1, 1)
+        );
+        assert_eq!(region.rgba, [18, 180, 10, 255]);
+        let Update::Frame(motion) =
+            decode_regions(&region_header(0b01, 0)).expect("decode popup motion")
+        else {
+            panic!("expected binary popup frame");
+        };
+        assert!(motion.regions.is_empty());
+    }
+
+    #[test]
+    fn a_reset_must_cover_each_tile_once_and_consume_the_message() {
+        let mut incomplete = region_header(0b10, 1);
+        push_region(&mut incomplete, 128, 1, &[0; 4]);
+        assert!(decode_regions(&incomplete).is_err());
+
+        let mut duplicate = region_header(0b10, 2);
+        push_region(&mut duplicate, 128, 1, &[0; 4]);
+        push_region(&mut duplicate, 128, 1, &[0; 4]);
+        assert!(decode_regions(&duplicate).is_err());
+
+        let mut complete = region_header(0b10, 2);
+        push_region(&mut complete, 128, 1, &[0; 4]);
+        push_region(&mut complete, 0, 128, &[0; 128 * 4]);
+        assert!(decode_regions(&complete).is_ok());
+        assert!(decode_regions(&complete[..complete.len() - 1]).is_err());
+        complete.push(0);
+        assert!(decode_regions(&complete).is_err());
+    }
+
+    #[test]
+    fn rejects_unaligned_or_cropped_tiles_and_unknown_flags() {
+        let mut unaligned = region_header(0, 1);
+        push_region(&mut unaligned, 127, 1, &[0; 4]);
+        assert!(decode_regions(&unaligned).is_err());
+
+        let mut cropped = region_header(0, 1);
+        push_region(&mut cropped, 0, 1, &[0; 4]);
+        assert!(decode_regions(&cropped).is_err());
+        assert!(decode_regions(&region_header(0b100, 0)).is_err());
     }
 
     #[test]
@@ -199,7 +389,9 @@ mod tests {
         assert_eq!((frame.x, frame.y), (-12, 65));
         assert_eq!((frame.width, frame.height), (2, 1));
         assert!(frame.popup);
-        assert_eq!(frame.rgba, [255, 0, 0, 128, 0, 128, 0, 255]);
+        assert!(frame.reset);
+        assert_eq!(frame.regions.len(), 1);
+        assert_eq!(frame.regions[0].rgba, [255, 0, 0, 128, 0, 128, 0, 255]);
     }
 
     #[test]

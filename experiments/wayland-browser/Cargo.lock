@@ -1210,6 +1210,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "futures-util",
  "png",
  "serde",
  "serde_json",

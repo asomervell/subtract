@@ -1,0 +1,269 @@
+use std::{collections::BTreeMap, sync::Arc, thread};
+
+use anyhow::{Context, Result};
+use tokio::sync::watch;
+
+use crate::session::{ClipboardText, Frame, Snapshot, Tile, Window, WindowMove};
+
+const TILE_SIDE: usize = 128;
+const RGBA_BYTES: usize = 4;
+
+#[derive(Clone, Default)]
+pub(super) struct RawSnapshot {
+    pub windows: Vec<Window>,
+    pub frames: BTreeMap<u32, Arc<RawFrame>>,
+    pub clipboard: Option<Arc<ClipboardText>>,
+    pub move_window: Option<Arc<WindowMove>>,
+}
+
+#[derive(Clone)]
+pub(super) struct RawFrame {
+    pub id: u32,
+    pub surface: u32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub popup: bool,
+    pub pixels: Arc<Vec<u8>>,
+}
+
+pub(super) fn start(updates: watch::Sender<Snapshot>) -> Result<watch::Sender<RawSnapshot>> {
+    let (captures, mut capture_stream) = watch::channel(RawSnapshot::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .context("initialize PNG worker runtime")?;
+    thread::Builder::new()
+        .name("wayland-png".into())
+        .spawn(move || {
+            let mut published = Snapshot::default();
+            let mut encoded_captures = BTreeMap::new();
+            runtime.block_on(async {
+                while capture_stream.changed().await.is_ok() && !updates.is_closed() {
+                    // Keep the watch lock out of the encoder so Wayland can publish while it works.
+                    let captured = capture_stream.borrow_and_update().clone();
+                    if update_snapshot(captured, &mut published, &mut encoded_captures) {
+                        updates.send_replace(published.clone());
+                    }
+                }
+            });
+        })
+        .context("spawn Wayland PNG worker")?;
+    Ok(captures)
+}
+
+fn update_snapshot(
+    captured: RawSnapshot,
+    published: &mut Snapshot,
+    encoded_captures: &mut BTreeMap<u32, Arc<RawFrame>>,
+) -> bool {
+    let mut changed = published.windows != captured.windows;
+    published.windows = captured.windows;
+    let previous_count = published.frames.len();
+    published
+        .frames
+        .retain(|id, _| captured.frames.contains_key(id));
+    encoded_captures.retain(|id, _| captured.frames.contains_key(id));
+    changed |= previous_count != published.frames.len();
+
+    for (id, capture) in captured.frames {
+        if encoded_captures
+            .get(&id)
+            .is_some_and(|old| Arc::ptr_eq(old, &capture))
+        {
+            continue;
+        }
+        let old = published.frames.get(&id);
+        match encode_frame(&capture, old) {
+            Ok(next) => {
+                if old.is_none_or(|old| !Arc::ptr_eq(old, &next)) {
+                    published.frames.insert(id, next);
+                    changed = true;
+                }
+                encoded_captures.insert(id, capture);
+            }
+            Err(error) => eprintln!("encode Wayland layer {id}: {error:#}"),
+        }
+    }
+    changed |= published.clipboard.as_ref().map(Arc::as_ptr)
+        != captured.clipboard.as_ref().map(Arc::as_ptr);
+    changed |= published.move_window.as_ref().map(Arc::as_ptr)
+        != captured.move_window.as_ref().map(Arc::as_ptr);
+    published.clipboard = captured.clipboard;
+    published.move_window = captured.move_window;
+    changed
+}
+
+fn encode_frame(raw: &RawFrame, old: Option<&Arc<Frame>>) -> Result<Arc<Frame>> {
+    let previous = old.filter(|old| old.width == raw.width && old.height == raw.height);
+    let (width, height) = (raw.width as usize, raw.height as usize);
+    let (tiles, pixels_changed) = encode_tiles(raw, previous.map(Arc::as_ref), width, height)?;
+    if let Some(old) = previous
+        && !pixels_changed
+        && (old.x, old.y, old.popup) == (raw.x, raw.y, raw.popup)
+    {
+        return Ok(Arc::clone(old));
+    }
+    Ok(Arc::new(Frame {
+        id: raw.id,
+        surface: raw.surface,
+        x: raw.x,
+        y: raw.y,
+        width: raw.width,
+        height: raw.height,
+        popup: raw.popup,
+        tiles,
+        pixels: Arc::clone(&raw.pixels),
+    }))
+}
+
+fn encode_tiles(
+    raw: &RawFrame,
+    previous: Option<&Frame>,
+    width: usize,
+    height: usize,
+) -> Result<(Vec<Arc<Tile>>, bool)> {
+    if let Some(old) = previous
+        && Arc::ptr_eq(&raw.pixels, &old.pixels)
+    {
+        return Ok((old.tiles.clone(), false));
+    }
+    let stride = width * RGBA_BYTES;
+    let mut changed = false;
+    let mut tiles = Vec::with_capacity(width.div_ceil(TILE_SIDE) * height.div_ceil(TILE_SIDE));
+    for y in (0..height).step_by(TILE_SIDE) {
+        for x in (0..width).step_by(TILE_SIDE) {
+            let tile = TileBounds {
+                x,
+                y,
+                width: TILE_SIDE.min(width - x),
+                height: TILE_SIDE.min(height - y),
+            };
+            let rows = tile.rows(&raw.pixels, stride);
+            if let Some(previous) = previous
+                && rows.clone().eq(tile.rows(&previous.pixels, stride))
+            {
+                tiles.push(Arc::clone(&previous.tiles[tiles.len()]));
+                continue;
+            }
+            tiles.push(Arc::new(tile.encode(rows)?));
+            changed = true;
+        }
+    }
+    Ok((tiles, changed))
+}
+
+#[derive(Clone, Copy)]
+struct TileBounds {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+impl TileBounds {
+    fn rows(self, pixels: &[u8], stride: usize) -> impl Iterator<Item = &[u8]> + Clone {
+        pixels[self.y * stride..][..self.height * stride]
+            .chunks_exact(stride)
+            .map(move |row| &row[self.x * RGBA_BYTES..][..self.width * RGBA_BYTES])
+    }
+
+    fn encode<'a>(self, rows: impl Iterator<Item = &'a [u8]>) -> Result<Tile> {
+        let mut pixels = Vec::with_capacity(self.width * self.height * RGBA_BYTES);
+        for row in rows {
+            pixels.extend_from_slice(row);
+        }
+        unpremultiply(&mut pixels);
+        let (width, height) = (self.width as u32, self.height as u32);
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_compression(png::Compression::Fast);
+        encoder.write_header()?.write_image_data(&pixels)?;
+        Ok(Tile {
+            x: self.x as u32,
+            y: self.y as u32,
+            width,
+            height,
+            png,
+        })
+    }
+}
+
+/// Convert Pixman's premultiplied RGBA pixels to the straight alpha stored in PNG.
+pub(crate) fn unpremultiply(pixels: &mut [u8]) {
+    for color in pixels.as_chunks_mut::<RGBA_BYTES>().0 {
+        let alpha = u16::from(color[3]);
+        if alpha != 0 && alpha != 255 {
+            for channel in &mut color[..3] {
+                *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{io::Cursor, sync::Arc};
+
+    use super::{RawFrame, TILE_SIDE, encode_frame};
+
+    #[test]
+    fn a_pixel_change_replaces_only_the_affected_tile() {
+        let mut frame = sample_frame(TILE_SIDE + 1, 1);
+        let initial = encode_frame(&frame, None).expect("encode initial surface");
+        let offset = TILE_SIDE * 4;
+        Arc::make_mut(&mut frame.pixels)[offset..][..4].copy_from_slice(&[64, 32, 16, 128]);
+
+        let latest = encode_frame(&frame, Some(&initial)).expect("encode changed surface");
+        assert!(Arc::ptr_eq(&initial.tiles[0], &latest.tiles[0]));
+        assert!(!Arc::ptr_eq(&initial.tiles[1], &latest.tiles[1]));
+        let tile = &latest.tiles[1];
+        assert_eq!((tile.x, tile.y, tile.width, tile.height), (128, 0, 1, 1));
+        let mut png = png::Decoder::new(Cursor::new(&tile.png))
+            .read_info()
+            .expect("read changed tile header");
+        let mut decoded = [0; 4];
+        png.next_frame(&mut decoded).expect("decode changed tile");
+        assert_eq!(decoded, [127, 63, 31, 128]);
+    }
+
+    #[test]
+    fn movement_reuses_tiles_and_resizes_reset_them() {
+        let mut frame = sample_frame(TILE_SIDE + 1, 1);
+        let initial = encode_frame(&frame, None).expect("encode initial surface");
+        frame.x = 20;
+        let moved = encode_frame(&frame, Some(&initial)).expect("encode moved surface");
+        assert_eq!(moved.x, 20);
+        assert!(Arc::ptr_eq(&initial.tiles[0], &moved.tiles[0]));
+        assert!(Arc::ptr_eq(&initial.tiles[1], &moved.tiles[1]));
+
+        let smaller = sample_frame(TILE_SIDE, 1);
+        let resized = encode_frame(&smaller, Some(&moved)).expect("encode resized surface");
+        assert_eq!(resized.tiles.len(), 1);
+        assert!(!Arc::ptr_eq(&moved.tiles[0], &resized.tiles[0]));
+    }
+
+    #[test]
+    fn identical_pixels_keep_the_published_frame() {
+        let initial = sample_frame(TILE_SIDE + 1, 5);
+        let same = sample_frame(TILE_SIDE + 1, 5);
+        assert!(!Arc::ptr_eq(&initial.pixels, &same.pixels));
+        let initial = encode_frame(&initial, None).expect("encode initial surface");
+        let latest = encode_frame(&same, Some(&initial)).expect("encode identical surface");
+        assert!(Arc::ptr_eq(&initial, &latest));
+    }
+
+    fn sample_frame(width: usize, height: usize) -> RawFrame {
+        RawFrame {
+            id: 1,
+            surface: 2,
+            x: 0,
+            y: 0,
+            width: width as i32,
+            height: height as i32,
+            popup: true,
+            pixels: Arc::new(vec![0; width * height * 4]),
+        }
+    }
+}

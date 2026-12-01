@@ -20,7 +20,19 @@ pub(crate) struct Frame {
     pub width: i32,
     pub height: i32,
     pub popup: bool,
-    pub png: String,
+    #[serde(skip)]
+    pub tiles: Vec<Arc<Tile>>,
+    #[serde(skip)]
+    pub pixels: Arc<Vec<u8>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Tile {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub png: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -52,6 +64,7 @@ pub(crate) enum Update<'a> {
     Frame {
         #[serde(flatten)]
         frame: &'a Frame,
+        png: &'a str,
     },
     RemoveSurface {
         id: u32,

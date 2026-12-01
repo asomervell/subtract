@@ -2,6 +2,7 @@
 
 mod clipboard;
 mod input;
+mod latency;
 mod layout;
 mod metal;
 mod protocol;

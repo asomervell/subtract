@@ -1,5 +1,6 @@
 mod compositor;
 mod input;
+mod regions;
 mod session;
 mod web;
 

@@ -2,7 +2,9 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    env,
     sync::Arc,
+    time::Instant,
 };
 
 use anyhow::{Context, Result};
@@ -17,10 +19,11 @@ use winit::{
 
 use crate::{
     input::WindowInput,
+    latency::Latency,
     layout::Layout,
     metal::{Layer, Metal, WindowSurface},
     protocol::{Frame, Update, Window as RemoteWindow},
-    session::{Connection, Event},
+    session::{Connection, Event, UpdateTiming},
 };
 
 pub(crate) struct Workspace {
@@ -32,6 +35,7 @@ pub(crate) struct Workspace {
     closed: BTreeSet<u32>,
     layout: Layout,
     awaiting_state: bool,
+    trace_latency: bool,
     failure: Option<anyhow::Error>,
 }
 
@@ -43,6 +47,7 @@ struct AppWindow {
     size: (u32, u32),
     content: Option<(u32, Layer)>,
     popups: BTreeMap<u32, Layer>,
+    latency: Latency,
 }
 
 impl Workspace {
@@ -56,6 +61,7 @@ impl Workspace {
             closed: BTreeSet::new(),
             layout: Layout::load(),
             awaiting_state: true,
+            trace_latency: env::var_os("SUBTRACT_LATENCY_TRACE").is_some_and(|value| value == "1"),
             failure: None,
         }
     }
@@ -66,11 +72,20 @@ impl Workspace {
 
     fn start(&mut self) -> Result<()> {
         self.metal = Some(Metal::new().context("initialize Metal")?);
-        self.connection = Some(Connection::start(&self.endpoint, self.proxy.clone())?);
+        self.connection = Some(Connection::start(
+            &self.endpoint,
+            self.proxy.clone(),
+            self.trace_latency,
+        )?);
         Ok(())
     }
 
-    fn apply(&mut self, event_loop: &ActiveEventLoop, update: Update) -> Result<()> {
+    fn apply(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        update: Update,
+        timing: Option<UpdateTiming>,
+    ) -> Result<()> {
         let metal = self.metal.as_ref().context("Metal has not started")?;
         match update {
             Update::State { windows } => self.apply_state(event_loop, windows),
@@ -90,7 +105,10 @@ impl Workspace {
             }
             Update::Frame(frame) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&frame.id) {
-                    window.apply_frame(metal, frame)?;
+                    window.apply_frame(metal, &frame)?;
+                    if let Some(timing) = timing {
+                        window.latency.updated(&frame, timing);
+                    }
                 }
                 Ok(())
             }
@@ -136,6 +154,7 @@ impl Workspace {
         self.awaiting_state = true;
         for window in self.windows.values_mut() {
             window.input = WindowInput::default();
+            window.latency = Latency::default();
             window.popups.clear();
             window
                 .window
@@ -181,15 +200,23 @@ impl Workspace {
             WindowEvent::RedrawRequested => {
                 let metal = self.metal.as_ref().context("Metal has not started")?;
                 let content = window.content.iter().map(|(_, layer)| layer);
-                window
+                if window
                     .surface
-                    .draw(metal, window.size, content.chain(window.popups.values()))?;
+                    .draw(metal, window.size, content.chain(window.popups.values()))?
+                {
+                    window.latency.presented(id);
+                }
             }
             event if !self.awaiting_state => {
                 if let Some(connection) = &self.connection {
-                    window
-                        .input
-                        .handle(id, connection, &window.window, window.size, event);
+                    let event_time = self.trace_latency.then(Instant::now);
+                    let press =
+                        window
+                            .input
+                            .handle(id, connection, &window.window, window.size, event);
+                    if let Some((button, time)) = press.zip(event_time) {
+                        window.latency.pressed(button, time);
+                    }
                 }
             }
             _ => {}
@@ -216,10 +243,15 @@ impl ApplicationHandler<Event> for Workspace {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
-            Event::Update(update) => {
-                if let Err(error) = self.apply(event_loop, update) {
+            Event::Update {
+                update,
+                timing,
+                applied,
+            } => {
+                if let Err(error) = self.apply(event_loop, update, timing) {
                     self.stop_with(event_loop, error);
                 }
+                let _ = applied.send(());
             }
             Event::Disconnected(reason) => self.disconnected(&reason),
         }
@@ -286,6 +318,7 @@ impl AppWindow {
             size,
             content: None,
             popups: BTreeMap::new(),
+            latency: Latency::default(),
         })
     }
 
@@ -313,15 +346,27 @@ impl AppWindow {
         }
     }
 
-    fn apply_frame(&mut self, metal: &Metal, frame: Frame) -> Result<()> {
-        let layer = metal.upload(frame.x, frame.y, frame.width, frame.height, &frame.rgba)?;
-        if frame.popup {
-            self.popups.insert(frame.surface, layer);
+    fn apply_frame(&mut self, metal: &Metal, frame: &Frame) -> Result<()> {
+        let existing = if frame.popup {
+            self.popups.get_mut(&frame.surface)
         } else {
-            self.content = Some((frame.surface, layer));
-            if self.window.is_visible() != Some(true) {
-                self.window.set_visible(true);
+            self.content
+                .as_mut()
+                .filter(|(id, _)| *id == frame.surface)
+                .map(|(_, layer)| layer)
+        };
+        if let Some(layer) = existing.filter(|layer| layer.fits(frame)) {
+            layer.update(metal, frame);
+        } else {
+            let layer = metal.layer(frame)?;
+            if frame.popup {
+                self.popups.insert(frame.surface, layer);
+            } else {
+                self.content = Some((frame.surface, layer));
             }
+        }
+        if !frame.popup && self.window.is_visible() != Some(true) {
+            self.window.set_visible(true);
         }
         self.window.request_redraw();
         Ok(())

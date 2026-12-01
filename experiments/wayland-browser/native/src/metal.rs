@@ -6,6 +6,8 @@ use anyhow::{Context, Result, bail, ensure};
 use wgpu::{CurrentSurfaceTexture, util::DeviceExt};
 use winit::window::Window;
 
+use crate::protocol::{Frame, Region};
+
 pub(crate) struct Metal {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
@@ -19,6 +21,9 @@ pub(crate) struct Metal {
 
 pub(crate) struct Layer {
     bind_group: wgpu::BindGroup,
+    texture: wgpu::Texture,
+    geometry: wgpu::Buffer,
+    position: (i32, i32),
 }
 
 pub(crate) struct WindowSurface {
@@ -118,23 +123,19 @@ impl Metal {
         })
     }
 
-    pub(crate) fn upload(
-        &self,
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
-    ) -> Result<Layer> {
-        let view = self.upload_texture(width, height, rgba)?;
+    pub(crate) fn layer(&self, frame: &Frame) -> Result<Layer> {
+        ensure!(
+            frame.reset,
+            "region update arrived before a complete surface"
+        );
+        let texture = self.new_texture(frame.width, frame.height)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let geometry = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Wayland surface logical rectangle"),
-                contents: [x as f32, y as f32, width as f32, height as f32]
-                    .map(f32::to_ne_bytes)
-                    .as_flattened(),
-                usage: wgpu::BufferUsages::UNIFORM,
+                contents: geometry_bytes(frame).as_flattened(),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Wayland surface"),
@@ -154,45 +155,36 @@ impl Metal {
                 },
             ],
         });
-        Ok(Layer { bind_group })
+        let layer = Layer {
+            bind_group,
+            texture,
+            geometry,
+            position: (frame.x, frame.y),
+        };
+        layer.write_regions(&self.queue, &frame.regions);
+        Ok(layer)
     }
 
-    fn upload_texture(&self, width: u32, height: u32, rgba: &[u8]) -> Result<wgpu::TextureView> {
+    fn new_texture(&self, width: u32, height: u32) -> Result<wgpu::Texture> {
         let max_dimension = self.device.limits().max_texture_dimension_2d;
         ensure!(
             (1..=max_dimension).contains(&width) && (1..=max_dimension).contains(&height),
             "surface dimensions {width}×{height} exceed Metal texture limits"
         );
-        ensure!(
-            rgba.len() as u64 == u64::from(width) * u64::from(height) * 4,
-            "surface RGBA byte length does not match {width}×{height}"
-        );
-        let extent = wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        Ok(self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Wayland surface pixels"),
-            size: extent,
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
-        });
-        self.queue.write_texture(
-            texture.as_image_copy(),
-            rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            extent,
-        );
-        Ok(texture.create_view(&wgpu::TextureViewDescriptor::default()))
+        }))
     }
 
     fn pipeline(&self, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
@@ -235,17 +227,70 @@ impl Metal {
     }
 }
 
+impl Layer {
+    pub(crate) fn fits(&self, frame: &Frame) -> bool {
+        self.texture.width() == frame.width && self.texture.height() == frame.height
+    }
+
+    pub(crate) fn update(&mut self, metal: &Metal, frame: &Frame) {
+        let position = (frame.x, frame.y);
+        if self.position != position {
+            metal
+                .queue
+                .write_buffer(&self.geometry, 0, geometry_bytes(frame).as_flattened());
+            self.position = position;
+        }
+        self.write_regions(&metal.queue, &frame.regions);
+    }
+
+    fn write_regions(&self, queue: &wgpu::Queue, regions: &[Region]) {
+        for region in regions {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d {
+                        x: region.x,
+                        y: region.y,
+                        z: 0,
+                    },
+                    ..self.texture.as_image_copy()
+                },
+                &region.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(region.width * 4),
+                    rows_per_image: Some(region.height),
+                },
+                wgpu::Extent3d {
+                    width: region.width,
+                    height: region.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+}
+
+fn geometry_bytes(frame: &Frame) -> [[u8; 4]; 4] {
+    [
+        frame.x as f32,
+        frame.y as f32,
+        frame.width as f32,
+        frame.height as f32,
+    ]
+    .map(f32::to_ne_bytes)
+}
+
 impl WindowSurface {
     pub(crate) fn draw<'a>(
         &mut self,
         metal: &Metal,
         content_size: (u32, u32),
         layers: impl Iterator<Item = &'a Layer>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let size = self.window.inner_size();
         let (width, height) = content_size;
         if size.width == 0 || size.height == 0 || width == 0 || height == 0 {
-            return Ok(());
+            return Ok(false);
         }
         self.configure(metal, size.width, size.height);
         let frame = match self.surface.get_current_texture() {
@@ -258,18 +303,18 @@ impl WindowSurface {
             CurrentSurfaceTexture::Outdated => {
                 self.configured = false;
                 self.window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             CurrentSurfaceTexture::Lost => {
                 *self = metal.window(Arc::clone(&self.window))?;
                 self.window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             CurrentSurfaceTexture::Timeout => {
                 self.window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
-            CurrentSurfaceTexture::Occluded => return Ok(()),
+            CurrentSurfaceTexture::Occluded => return Ok(false),
             CurrentSurfaceTexture::Validation => bail!("Metal drawable validation failed"),
         };
         metal.queue.write_buffer(
@@ -280,7 +325,7 @@ impl WindowSurface {
                 .as_flattened(),
         );
         self.present(metal, frame, layers);
-        Ok(())
+        Ok(true)
     }
 
     fn configure(&mut self, metal: &Metal, width: u32, height: u32) {

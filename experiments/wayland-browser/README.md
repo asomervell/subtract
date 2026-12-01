@@ -2,9 +2,9 @@
 
 A Linux container runs a headless Smithay compositor and two native Wayland
 processes, **Notes** and **Reference**. They submit shared-memory buffers to
-Smithay. Pixman renders each window and popup into its own PNG, and Axum sends
-changed images and window metadata over a WebSocket. The Rust/WASM client
-arranges the images in the browser and forwards application input.
+Smithay. Pixman renders each window and popup into its own pixel buffer, and
+Axum sends image updates and window metadata over a WebSocket. The Rust/WASM
+client arranges the images in the browser and forwards application input.
 
 ## Run on macOS
 
@@ -93,10 +93,17 @@ Window movement and stacking happen in the browser without a server round trip.
 Application drawing happens in Linux, so the browser receives per-window PNGs
 over JSON WebSocket messages. The prototype uses two small custom Wayland
 applications and a fixed-size presentation. A compositor restart ends the
-running session. This experiment does not measure application rendering on the
-Mac GPU, network latency, or Retina throughput.
+running session.
 
-The native client uses the same snapshots, images, and input messages. It puts
-each toplevel in its own AppKit window and uses wgpu's Metal backend to draw
-its content and popup layers. This prototype clips popups to their parent
-window's content and presents the demo at a fixed logical size.
+The native client requests binary image updates. A worker compares 128×128
+pixel regions and compresses only the changed regions as PNGs. The server
+sends all regions on connect or resize. The native client decodes images off
+its input loop and uploads the changed regions to existing wgpu textures. It
+uses Metal to draw each toplevel and its popups in an AppKit window. A client
+or server from before region support can still exchange full-window PNGs.
+
+Set `SUBTRACT_LATENCY_TRACE=1` on the native client to log click-to-present
+timings. The trace pairs a left-click with the next window update submitted
+to Metal, and a right-click with the next popup update. Test with isolated
+clicks on a settled window. The display's refresh adds time after submission.
+Set `SUBTRACT_LEGACY_FRAMES=1` to compare the full-frame protocol.

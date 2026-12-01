@@ -16,10 +16,18 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{SinkExt, StreamExt, stream::SplitSink};
 use tokio::sync::{mpsc, watch};
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
-use crate::session::{Control, Input, Snapshot, Update};
+use crate::{
+    compositor::unpremultiply,
+    regions,
+    session::{Control, Frame, Input, Snapshot, Update},
+};
+
+type Output = SplitSink<WebSocket, Message>;
 
 #[derive(Clone)]
 struct WebState {
@@ -58,10 +66,14 @@ async fn upgrade(
     let native = headers
         .get("x-subtract-native")
         .is_some_and(|value| value == "1");
+    let regions = native
+        && headers
+            .get("x-subtract-regions")
+            .is_some_and(|value| value == "1");
     request
         .max_message_size(4096)
         .max_frame_size(4096)
-        .on_upgrade(move |socket| session(socket, state, native))
+        .on_upgrade(move |socket| session(socket, state, native, regions))
 }
 
 fn same_origin(headers: &HeaderMap) -> bool {
@@ -83,7 +95,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
     })
 }
 
-async fn session(mut socket: WebSocket, mut state: WebState, native: bool) {
+async fn session(socket: WebSocket, state: WebState, native: bool, regions: bool) {
     let id = state.next_client.fetch_add(1, Ordering::Relaxed);
     if state
         .input
@@ -93,39 +105,49 @@ async fn session(mut socket: WebSocket, mut state: WebState, native: bool) {
     {
         return;
     }
-    let _ = transmit(&mut socket, &mut state, id).await;
+    let (output, mut incoming) = socket.split();
+    tokio::select! {
+        _ = transmit(output, state.snapshot, id, regions) => {},
+        _ = async {
+            while let Some(Ok(message)) = incoming.next().await {
+                match message {
+                    Message::Text(text) => {
+                        if let Ok(input) = serde_json::from_str::<Input>(&text)
+                            && state.input.send(Control::Input(id, input)).await.is_err() {
+                            break;
+                        }
+                    }
+                    Message::Close(_) => break,
+                    _ => {}
+                }
+            }
+        } => {},
+    }
     let _ = state.input.send(Control::Detach(id)).await;
 }
 
-async fn transmit(socket: &mut WebSocket, state: &mut WebState, id: u64) -> anyhow::Result<()> {
-    let mut previous = state.snapshot.borrow_and_update().clone();
-    send_changes(socket, id, None, &previous).await?;
+async fn transmit(
+    mut socket: Output,
+    mut snapshots: watch::Receiver<Snapshot>,
+    id: u64,
+    regions: bool,
+) -> anyhow::Result<()> {
+    let mut previous = snapshots.borrow_and_update().clone();
+    send_changes(&mut socket, id, None, &previous, regions).await?;
     loop {
-        tokio::select! {
-            changed = state.snapshot.changed() => {
-                changed?;
-                let next = state.snapshot.borrow_and_update().clone();
-                send_changes(socket, id, Some(&previous), &next).await?;
-                previous = next;
-            }
-            message = socket.recv() => match message {
-                Some(Ok(Message::Text(text))) => {
-                    if let Ok(input) = serde_json::from_str::<Input>(&text) {
-                        state.input.send(Control::Input(id, input)).await?;
-                    }
-                }
-                None | Some(Ok(Message::Close(_)) | Err(_)) => return Ok(()),
-                _ => {}
-            }
-        }
+        snapshots.changed().await?;
+        let next = snapshots.borrow_and_update().clone();
+        send_changes(&mut socket, id, Some(&previous), &next, regions).await?;
+        previous = next;
     }
 }
 
 async fn send_changes(
-    socket: &mut WebSocket,
+    socket: &mut Output,
     id: u64,
     previous: Option<&Snapshot>,
     next: &Snapshot,
+    regions: bool,
 ) -> anyhow::Result<()> {
     if previous.is_none_or(|old| old.windows != next.windows) {
         send(
@@ -175,17 +197,37 @@ async fn send_changes(
         }
     }
     for (surface, frame) in &next.frames {
-        if previous
-            .and_then(|old| old.frames.get(surface))
-            .is_none_or(|old| !Arc::ptr_eq(old, frame))
-        {
-            send(socket, Update::Frame { frame }).await?;
+        let old = previous.and_then(|old| old.frames.get(surface));
+        if old.is_some_and(|old| Arc::ptr_eq(old, frame)) {
+            continue;
+        }
+        if regions {
+            let bytes = regions::encode(frame, old.map(Arc::as_ref));
+            socket.send(Message::Binary(bytes.into())).await?;
+        } else {
+            let frame = frame.clone();
+            let message = tokio::task::spawn_blocking(move || legacy_frame(&frame)).await??;
+            socket.send(message).await?;
         }
     }
     Ok(())
 }
 
-async fn send(socket: &mut WebSocket, update: Update<'_>) -> anyhow::Result<()> {
+fn legacy_frame(frame: &Frame) -> anyhow::Result<Message> {
+    let mut pixels = frame.pixels.as_ref().clone();
+    unpremultiply(&mut pixels);
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, frame.width as u32, frame.height as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    let png = STANDARD.encode(bytes);
+    Ok(Message::Text(
+        serde_json::to_string(&Update::Frame { frame, png: &png })?.into(),
+    ))
+}
+
+async fn send(socket: &mut Output, update: Update<'_>) -> anyhow::Result<()> {
     socket
         .send(Message::Text(serde_json::to_string(&update)?.into()))
         .await?;
