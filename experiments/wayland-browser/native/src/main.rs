@@ -3,6 +3,8 @@
 mod clipboard;
 #[cfg(target_os = "macos")]
 mod dock;
+#[cfg(target_os = "macos")]
+mod file_transfer;
 mod input;
 mod latency;
 mod layout;
@@ -10,6 +12,9 @@ mod protocol;
 mod renderer;
 mod scene;
 mod session;
+#[cfg(target_os = "macos")]
+#[path = "../../src/transfer_protocol.rs"]
+mod transfer_protocol;
 mod workspace;
 
 use std::{env, process::ExitCode};

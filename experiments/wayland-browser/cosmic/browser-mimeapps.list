@@ -1,0 +1,6 @@
+[Default Applications]
+text/html=com.subtractos.Firefox.desktop
+x-scheme-handler/http=com.subtractos.Firefox.desktop
+x-scheme-handler/https=com.subtractos.Firefox.desktop
+x-scheme-handler/grokbot=grok-bot.desktop
+x-scheme-handler/sand=grok-bot.desktop

@@ -82,6 +82,7 @@ pub(crate) enum Update<'a> {
     State {
         windows: &'a [Window],
         native_close: bool,
+        native_clipboard: bool,
     },
     Frame {
         #[serde(flatten)]
@@ -112,6 +113,13 @@ pub(crate) enum Input {
     DismissPopups,
     CloseWindow {
         id: u32,
+    },
+    ClipboardCopy {
+        id: u32,
+    },
+    ClipboardPaste {
+        id: u32,
+        text: Option<String>,
     },
     ColorScheme {
         scheme: ColorScheme,

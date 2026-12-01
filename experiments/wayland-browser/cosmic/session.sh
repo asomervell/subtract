@@ -29,6 +29,11 @@ if [[ ! -d "$XDG_CONFIG_HOME/cosmic" ]]; then
     fi
 fi
 dbus-update-activation-environment HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+if [[ "${SUBTRACT_LINUX_BROWSER:-0}" == 1 && "$SUBTRACT_COSMIC_MODE" != desktop ]]; then
+    export BROWSER=/usr/local/bin/subtract-firefox
+    export XDG_CONFIG_DIRS="/usr/local/share/subtract/browser-defaults:${XDG_CONFIG_DIRS:-/etc/xdg}"
+    dbus-update-activation-environment BROWSER XDG_CONFIG_DIRS SUBTRACT_LINUX_BROWSER
+fi
 if command -v gsettings >/dev/null; then
     color_scheme=prefer-light
     if [[ $(cat "$SUBTRACT_COLOR_SCHEME_FILE") == true ]]; then

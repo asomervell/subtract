@@ -98,7 +98,16 @@ RUN --mount=type=cache,target=/var/cache/subtract-toolkit,sharing=locked \
     /usr/local/bin/subtract-build-cosmic-apps \
         "cosmic-term=$COSMIC_TERM_VERSION" "cosmic-edit=$COSMIC_EDIT_VERSION" "cosmic-files=$COSMIC_FILES_VERSION"
 
-FROM base AS native
+FROM base AS workspace-browser
+USER root
+RUN --mount=type=bind,source=experiments/wayland-browser/cosmic/install-firefox.sh,target=/tmp/install-firefox.sh,readonly \
+    /bin/sh /tmp/install-firefox.sh
+COPY --chmod=755 experiments/wayland-browser/cosmic/start-firefox.sh /usr/local/bin/subtract-firefox
+COPY experiments/wayland-browser/cosmic/com.subtractos.Firefox.desktop /usr/share/applications/
+COPY experiments/wayland-browser/cosmic/browser-mimeapps.list /usr/local/share/subtract/browser-defaults/mimeapps.list
+USER 10001:10001
+
+FROM workspace-browser AS native
 USER root
 RUN apt-get update -qq \
     && apt-get install -y --no-install-recommends libpixman-1-0 libxkbcommon0 xkb-data \
@@ -109,6 +118,7 @@ COPY --from=workspace-toolkit /out/ /usr/bin/
 COPY --chmod=755 experiments/wayland-browser/cosmic/start-smithay-apps.sh /usr/local/bin/subtract-cosmic-from-smithay
 ENV SUBTRACT_COSMIC_MODE=native \
     SUBTRACT_RASTER_SCALE=2 \
+    SUBTRACT_FILE_TRANSFER=1 \
     WAYLAND_BROWSER_LISTEN=0.0.0.0:8080 \
     WAYLAND_BROWSER_WEB=/app/web \
     WAYLAND_BROWSER_DEMO=/usr/local/bin/subtract-cosmic-from-smithay
@@ -118,7 +128,9 @@ FROM base AS wland-runtime
 COPY --from=browser /usr/local/bin/wlandr /usr/local/bin/
 COPY --from=browser /app/web /app/web
 
-FROM wland-runtime AS apps
+FROM workspace-browser AS apps
+COPY --from=browser /usr/local/bin/wlandr /usr/local/bin/
+COPY --from=browser /app/web /app/web
 COPY --from=workspace-toolkit /out/ /usr/bin/
 
 FROM wland-runtime AS desktop

@@ -24,13 +24,16 @@ use tokio::sync::watch;
 use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 
 use crate::{
-    compositor::unpremultiply,
+    compositor::{MAX_CLIPBOARD_BYTES, unpremultiply},
     controls::ControlSender,
     regions,
     session::{Control, Frame, Input, Snapshot, Update},
 };
 
 type Output = SplitSink<WebSocket, Message>;
+const MAX_INPUT_BYTES: usize = 4096;
+// Control characters in clipboard text can expand to six bytes in JSON.
+const MAX_NATIVE_INPUT_BYTES: usize = MAX_CLIPBOARD_BYTES * 6 + 256;
 
 #[derive(Clone)]
 struct WebState {
@@ -60,16 +63,17 @@ pub(crate) fn routes(
         .route("/session", get(upgrade))
         .route("/healthz", get(|| async { StatusCode::NO_CONTENT }))
         .fallback_service(ServeDir::new(web))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static("no-store"),
-        ))
         .with_state(WebState {
             snapshot,
             input,
             next_client: Arc::new(AtomicU64::new(1)),
             retina: std::env::var_os("SUBTRACT_RASTER_SCALE").is_some_and(|value| value == "2"),
         })
+        .merge(crate::file_transfer::routes())
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
 }
 
 async fn upgrade(
@@ -105,13 +109,18 @@ async fn upgrade(
                     .get("x-subtract-scenes")
                     .is_some_and(|value| value == "1")),
     };
+    let max_input = if native {
+        MAX_NATIVE_INPUT_BYTES
+    } else {
+        MAX_INPUT_BYTES
+    };
     request
-        .max_message_size(4096)
-        .max_frame_size(4096)
+        .max_message_size(max_input)
+        .max_frame_size(max_input)
         .on_upgrade(move |socket| session(socket, state, native, rendering))
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let host = headers
         .get(header::HOST)
         .and_then(|header| header.to_str().ok())
@@ -147,7 +156,7 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
             while let Some(Ok(message)) = incoming.next().await {
                 match message {
                     Message::Text(text) => {
-                        if let Ok(input) = serde_json::from_str::<Input>(&text)
+                        if let Some(input) = parse_input(&text, native)
                             && state.input.send(Control::Input(id, input)).await.is_err() {
                             break;
                         }
@@ -159,6 +168,21 @@ async fn session(socket: WebSocket, state: WebState, native: bool, rendering: Re
         } => {},
     }
     let _ = state.input.send(Control::Detach(id)).await;
+}
+
+fn parse_input(text: &str, native: bool) -> Option<Input> {
+    let input = serde_json::from_str::<Input>(text).ok()?;
+    let allowed = match &input {
+        Input::ClipboardCopy { .. } => native && text.len() <= MAX_INPUT_BYTES,
+        Input::ClipboardPaste { text, .. } => {
+            native
+                && text
+                    .as_ref()
+                    .is_none_or(|text| text.len() <= MAX_CLIPBOARD_BYTES)
+        }
+        _ => text.len() <= MAX_INPUT_BYTES,
+    };
+    allowed.then_some(input)
 }
 
 async fn transmit(
@@ -190,6 +214,7 @@ async fn send_changes(
             Update::State {
                 windows: &next.windows,
                 native_close: true,
+                native_clipboard: true,
             },
         )
         .await?;
@@ -343,6 +368,25 @@ mod tests {
                 (2 * u32::from(scale), 3 * u32::from(scale))
             );
         }
+    }
+
+    #[test]
+    fn accepts_bounded_plain_text_only_on_native_connections() {
+        let copy = r#"{"type":"clipboard_copy","id":2}"#;
+        assert!(parse_input(copy, true).is_some());
+        assert!(parse_input(copy, false).is_none());
+
+        let text = "\u{0001}".repeat(MAX_CLIPBOARD_BYTES);
+        let paste =
+            serde_json::json!({"type":"clipboard_paste", "id": 2, "text": &text}).to_string();
+        assert!(paste.len() < MAX_NATIVE_INPUT_BYTES);
+        assert!(
+            matches!(parse_input(&paste, true), Some(Input::ClipboardPaste { id: 2, text: Some(value) }) if value == text)
+        );
+        assert!(parse_input(&paste, false).is_none());
+
+        let oversized = serde_json::json!({"type":"clipboard_paste", "id": 2, "text": "x".repeat(MAX_CLIPBOARD_BYTES + 1)}).to_string();
+        assert!(parse_input(&oversized, true).is_none());
     }
 
     #[test]

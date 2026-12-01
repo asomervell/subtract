@@ -24,6 +24,8 @@ pub(crate) enum Update {
     State {
         windows: Vec<Window>,
         native_close: bool,
+        #[cfg(target_os = "macos")]
+        native_clipboard: bool,
     },
     Frame(Frame),
     Scene(SceneUpdate),
@@ -101,6 +103,15 @@ pub(crate) enum Input {
     CloseWindow {
         id: u32,
     },
+    #[cfg(target_os = "macos")]
+    ClipboardCopy {
+        id: u32,
+    },
+    #[cfg(target_os = "macos")]
+    ClipboardPaste {
+        id: u32,
+        text: Option<String>,
+    },
     #[cfg(any(target_os = "macos", test))]
     ColorScheme {
         scheme: ColorScheme,
@@ -157,6 +168,9 @@ enum WireUpdate {
         windows: Vec<Window>,
         #[serde(default)]
         native_close: bool,
+        #[cfg(target_os = "macos")]
+        #[serde(default)]
+        native_clipboard: bool,
     },
     Frame(WireFrame),
     Scene(SceneUpdate),
@@ -195,6 +209,8 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
         WireUpdate::State {
             windows,
             native_close,
+            #[cfg(target_os = "macos")]
+            native_clipboard,
         } => {
             ensure!(windows.len() <= MAX_WINDOWS, "too many remote windows");
             for window in &windows {
@@ -203,6 +219,8 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
             Ok(Update::State {
                 windows,
                 native_close,
+                #[cfg(target_os = "macos")]
+                native_clipboard,
             })
         }
         WireUpdate::Frame(frame) => Ok(Update::Frame(decode_legacy_frame(frame)?)),
@@ -620,6 +638,8 @@ mod tests {
         let Update::State {
             windows,
             native_close,
+            #[cfg(target_os = "macos")]
+            native_clipboard,
         } = update
         else {
             panic!("expected a window snapshot, got {update:?}");
@@ -629,16 +649,20 @@ mod tests {
         assert!(!windows[0].resizable);
         assert_eq!(windows[0].app_id, None);
         assert!(!native_close);
+        #[cfg(target_os = "macos")]
+        assert!(!native_clipboard);
     }
 
     #[test]
     fn decodes_native_close_and_prepared_window_header() {
         let update = decode_update(
-            r#"{"type":"state","native_close":true,"windows":[{"id":3,"title":"New terminal","app_id":"com.system76.CosmicTerm","width":760,"height":492,"integrated_header":true}]}"#,
+            r#"{"type":"state","native_close":true,"native_clipboard":true,"windows":[{"id":3,"title":"New terminal","app_id":"com.system76.CosmicTerm","width":760,"height":492,"integrated_header":true}]}"#,
         ).expect("accept window identity from a current server");
         let Update::State {
             windows,
             native_close,
+            #[cfg(target_os = "macos")]
+            native_clipboard,
         } = update
         else {
             panic!("expected a window snapshot, got {update:?}");
@@ -649,6 +673,8 @@ mod tests {
         );
         assert!(windows[0].integrated_header);
         assert!(native_close);
+        #[cfg(target_os = "macos")]
+        assert!(native_clipboard);
     }
 
     #[test]

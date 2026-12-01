@@ -263,6 +263,25 @@ To bundle the Grok Bot and Oh My Pi artwork along with the generated COSMIC
 icons, run `native/build-app.sh` with `SUBTRACT_DOCK_ICON_ORIGIN` set to the
 loopback URL of either running COSMIC apps profile.
 
+### Clipboard, files, and Grok sign-in
+
+Use Command–C and Command–V in a focused native window. **Sync Clipboard** in
+the Mac app menu bridges plain text up to 256 KiB between the Linux clipboard
+and the Mac pasteboard. It starts on. Set `SUBTRACT_CLIPBOARD_SYNC=0` to start
+with sync off. The app reads the Mac pasteboard when you paste.
+
+Use **File Transfer → Send File to Workspace…** to place a Mac file in
+`/workspace/Transfer`. Put a file in that folder to retrieve it with
+**File Transfer → Save Workspace File to Mac…**. A transfer supports one file
+up to 32 MiB. Sending a file with an existing name leaves that file in place.
+
+Set `SUBTRACT_LINUX_BROWSER=1` before starting the COSMIC apps profile to open
+web links in Firefox ESR as a separate Wayland window. Run `subtract-firefox`
+in COSMIC Terminal to open it directly. To sign in to Grok Bot, click
+**Sign in** and continue in Firefox. To use Safari or Chrome on the Mac,
+click Grok Bot’s **Copy link** after **Sign in**, then paste the link into your
+Mac browser. Grok Bot polls for the sign-in result in the Linux session.
+
 The full desktop disables XWayland and excludes its executable. Its stock
 COSMIC compositor package still declares the upstream dependency in package
 metadata. The Linux session holds the apps and files in all profiles.

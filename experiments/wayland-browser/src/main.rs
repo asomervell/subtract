@@ -1,9 +1,11 @@
 mod apps;
 mod compositor;
 mod controls;
+mod file_transfer;
 mod input;
 mod regions;
 mod session;
+mod transfer_protocol;
 mod web;
 
 use std::{env, net::SocketAddr, path::PathBuf, process::ExitCode, thread};

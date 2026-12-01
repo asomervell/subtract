@@ -1,5 +1,6 @@
 mod chrome;
 mod clipboard;
+pub(crate) use clipboard::MAX_CLIPBOARD_BYTES;
 mod encode;
 mod render;
 mod scene;
@@ -339,7 +340,22 @@ impl Desktop {
     pub(crate) fn set_native_controller(&mut self, controller: Option<u64>) {
         self.native_controller = controller;
         self.pending_move = None;
-        self.clipboard.controller(controller);
+        self.clipboard.controller(&self.seat, controller);
+    }
+
+    pub(crate) fn clipboard_uses_shift(&self, id: u32) -> Option<bool> {
+        self.native_controller?;
+        let surface = self.window_surface(id)?;
+        Some(with_app_id(&surface, |app_id| {
+            matches!(
+                app_id,
+                Some("com.system76.CosmicTerm" | "com.subtractos.OhMyPi" | "foot")
+            )
+        }))
+    }
+
+    pub(crate) fn install_clipboard(&mut self, text: String) {
+        self.clipboard.install_host_text(&self.seat, text);
     }
 
     fn allocate_id(&mut self) -> u32 {

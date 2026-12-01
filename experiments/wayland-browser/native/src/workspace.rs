@@ -35,6 +35,7 @@ use crate::{
 #[cfg(target_os = "macos")]
 use crate::{
     dock::{Dock, DockWindow, WindowChrome, WindowMenuEntry},
+    file_transfer::TransferMenu,
     protocol::ColorScheme,
 };
 
@@ -49,10 +50,14 @@ pub(crate) struct Workspace {
     #[cfg(target_os = "macos")]
     dock: Option<Dock>,
     #[cfg(target_os = "macos")]
+    transfer: Option<TransferMenu>,
+    #[cfg(target_os = "macos")]
     color_scheme: Option<Theme>,
     windows: BTreeMap<u32, AppWindow>,
     closed: BTreeSet<u32>,
     native_close: bool,
+    #[cfg(target_os = "macos")]
+    native_clipboard: bool,
     layout: Layout,
     awaiting_state: bool,
     trace_latency: bool,
@@ -99,10 +104,14 @@ impl Workspace {
             #[cfg(target_os = "macos")]
             dock: None,
             #[cfg(target_os = "macos")]
+            transfer: None,
+            #[cfg(target_os = "macos")]
             color_scheme: None,
             windows: BTreeMap::new(),
             closed: BTreeSet::new(),
             native_close: false,
+            #[cfg(target_os = "macos")]
+            native_clipboard: false,
             layout: Layout::load(),
             awaiting_state: true,
             trace_latency: env::var_os("SUBTRACT_LATENCY_TRACE").is_some_and(|value| value == "1"),
@@ -118,6 +127,10 @@ impl Workspace {
         #[cfg(target_os = "macos")]
         {
             self.dock = Some(Dock::new(self.proxy.clone())?);
+            self.transfer = Some(TransferMenu::install(
+                self.endpoint.clone(),
+                self.proxy.clone(),
+            )?);
         }
         self.renderer = Some(Renderer::new().context("initialize the GPU renderer")?);
         self.clipboard = Some(Clipboard::start()?);
@@ -140,8 +153,14 @@ impl Workspace {
             Update::State {
                 windows,
                 native_close,
+                #[cfg(target_os = "macos")]
+                native_clipboard,
             } => {
                 self.native_close = native_close;
+                #[cfg(target_os = "macos")]
+                {
+                    self.native_clipboard = native_clipboard;
+                }
                 self.apply_state(event_loop, windows)
             }
             Update::ClipboardText { text } if !self.awaiting_state => {
@@ -370,10 +389,15 @@ impl Workspace {
             event if !self.awaiting_state => {
                 if let Some(connection) = &self.connection {
                     let event_time = self.trace_latency.then(Instant::now);
-                    let press =
-                        window
-                            .input
-                            .handle(id, connection, &window.window, window.size, event);
+                    let press = window.input.handle(
+                        id,
+                        connection,
+                        &window.window,
+                        window.size,
+                        event,
+                        #[cfg(target_os = "macos")]
+                        self.native_clipboard,
+                    );
                     if let Some((button, time)) = press.zip(event_time) {
                         window.latency.pressed(button, time);
                     }
@@ -415,6 +439,12 @@ impl ApplicationHandler<Event> for Workspace {
                 let _ = applied.send(());
             }
             Event::Disconnected(reason) => self.disconnected(&reason),
+            #[cfg(target_os = "macos")]
+            Event::FileTransfer(event) => {
+                if let Some(transfer) = &self.transfer {
+                    transfer.handle(event);
+                }
+            }
             #[cfg(target_os = "macos")]
             Event::ActivateWindow(id) => {
                 if let Some(window) = self.windows.get(&id).filter(|window| window.revealed) {

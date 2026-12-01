@@ -53,6 +53,8 @@ pub(crate) enum Event {
     ActivateWindow(u32),
     #[cfg(target_os = "macos")]
     CloseFocusedWindow,
+    #[cfg(target_os = "macos")]
+    FileTransfer(crate::file_transfer::Event),
 }
 
 #[derive(Debug)]
@@ -117,14 +119,19 @@ impl Endpoint {
         })
     }
 
-    fn request(&self) -> Result<Request> {
-        let mut request = format!("ws://{}/session", self.authority)
+    fn websocket_request(&self, path: &str) -> Result<Request> {
+        let mut request = format!("ws://{}{path}", self.authority)
             .into_client_request()
             .context("build Smithay WebSocket request")?;
         request.headers_mut().insert(
             header::ORIGIN,
             HeaderValue::from_str(&format!("http://{}", self.authority))?,
         );
+        Ok(request)
+    }
+
+    fn request(&self) -> Result<Request> {
+        let mut request = self.websocket_request("/session")?;
         request
             .headers_mut()
             .insert("x-subtract-native", HeaderValue::from_static("1"));
@@ -143,6 +150,17 @@ impl Endpoint {
         }
         Ok(request)
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn file_transfer_request(address: &str) -> Result<Request> {
+    let endpoint = Endpoint::parse(address, Capabilities::default())?;
+    let mut request = endpoint.websocket_request("/transfer")?;
+    request.headers_mut().insert(
+        crate::transfer_protocol::HEADER,
+        HeaderValue::from_static("1"),
+    );
+    Ok(request)
 }
 
 impl Connection {

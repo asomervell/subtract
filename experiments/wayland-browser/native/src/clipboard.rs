@@ -1,4 +1,4 @@
-//! Transfer intentional remote copies to the host clipboard.
+//! Transfer text between host and Wayland clipboards on demand.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -25,12 +25,35 @@ impl Clipboard {
 
     pub(crate) fn set_text(&self, text: String) -> Result<()> {
         #[cfg(target_os = "macos")]
-        return macos::set_text(&text);
+        return if Self::sync_enabled() {
+            macos::set_text(&text)
+        } else {
+            Ok(())
+        };
 
         #[cfg(target_os = "linux")]
         return self
             .pending
             .try_send(text)
             .map_err(|_| anyhow::anyhow!("local clipboard is busy"));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn sync_enabled() -> bool {
+        macos::sync_enabled()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn toggle_sync() -> bool {
+        macos::toggle_sync()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn pasteboard_text() -> Result<Option<String>> {
+        if Self::sync_enabled() {
+            macos::read_text()
+        } else {
+            Ok(None)
+        }
     }
 }

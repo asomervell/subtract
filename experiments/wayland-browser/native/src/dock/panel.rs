@@ -95,6 +95,15 @@ declare_class!(
         fn close_focused_window(&self, _sender: &NSMenuItem) {
             let _ = self.ivars().send_event(Event::CloseFocusedWindow);
         }
+
+        #[method(subtractToggleClipboard:)]
+        fn toggle_clipboard(&self, sender: &NSMenuItem) {
+            use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn};
+
+            let enabled = crate::clipboard::Clipboard::toggle_sync();
+            // SAFETY: AppKit invokes this action with its live main-thread menu item.
+            unsafe { sender.setState(if enabled { NSControlStateValueOn } else { NSControlStateValueOff }) };
+        }
     }
 );
 

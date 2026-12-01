@@ -9,8 +9,9 @@ pub(crate) use panel::{Dock, DockWindow};
 use anyhow::{Context, Result, bail, ensure};
 use objc2::{rc::Retained, sel};
 use objc2_app_kit::{
-    NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem, NSTitlebarSeparatorStyle, NSView,
-    NSWindow, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
+    NSMenuItem, NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowStyleMask,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{MainThreadMarker, ns_string};
 use winit::{
@@ -19,7 +20,7 @@ use winit::{
     window::{Window, WindowAttributes},
 };
 
-use crate::protocol::Window as RemoteWindow;
+use crate::{clipboard::Clipboard, protocol::Window as RemoteWindow};
 
 fn install(target: &panel::DockTarget) -> Result<()> {
     let main = MainThreadMarker::new().context("install the Window menu on the AppKit thread")?;
@@ -96,6 +97,20 @@ fn configure_quit_items(
         );
         close_remote.setTarget(Some(target));
         app_menu.insertItem_atIndex(&close_remote, terminate);
+
+        let clipboard = NSMenuItem::initWithTitle_action_keyEquivalent(
+            main.alloc(),
+            ns_string!("Sync Clipboard"),
+            Some(sel!(subtractToggleClipboard:)),
+            ns_string!(""),
+        );
+        clipboard.setTarget(Some(target));
+        clipboard.setState(if Clipboard::sync_enabled() {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        app_menu.insertItem_atIndex(&clipboard, terminate);
     }
     Ok(())
 }

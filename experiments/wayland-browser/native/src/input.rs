@@ -18,6 +18,9 @@ use winit::{
 
 use crate::{protocol::Input, session::Connection};
 
+#[cfg(target_os = "macos")]
+use crate::clipboard::Clipboard;
+
 #[derive(Default)]
 pub(crate) struct WindowInput {
     point: Option<(f64, f64)>,
@@ -41,6 +44,7 @@ impl WindowInput {
         window: &Window,
         size: (u32, u32),
         event: WindowEvent,
+        #[cfg(target_os = "macos")] native_clipboard: bool,
     ) -> Option<u8> {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -67,7 +71,13 @@ impl WindowInput {
                     }
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => self.key(id, connection, &event),
+            WindowEvent::KeyboardInput { event, .. } => self.key(
+                id,
+                connection,
+                &event,
+                #[cfg(target_os = "macos")]
+                native_clipboard,
+            ),
             #[cfg(target_os = "macos")]
             WindowEvent::ModifiersChanged(modifiers) => {
                 for (code, pressed) in self.sync_modifiers(modifiers) {
@@ -237,7 +247,13 @@ impl WindowInput {
         (forwarded && pressed && button != 1).then_some(button)
     }
 
-    fn key(&mut self, id: u32, connection: &Connection, event: &KeyEvent) {
+    fn key(
+        &mut self,
+        id: u32,
+        connection: &Connection,
+        event: &KeyEvent,
+        #[cfg(target_os = "macos")] native_clipboard: bool,
+    ) {
         let PhysicalKey::Code(code) = event.physical_key else {
             return;
         };
@@ -249,6 +265,13 @@ impl WindowInput {
             return;
         }
         let pressed = event.state == ElementState::Pressed;
+        #[cfg(target_os = "macos")]
+        if native_clipboard
+            && self.modifiers == ModifiersState::SUPER
+            && self.clipboard_shortcut(id, connection, code, pressed)
+        {
+            return;
+        }
         if code == KeyCode::Escape && pressed {
             connection.send(Input::DismissPopups);
         }
@@ -266,6 +289,35 @@ impl WindowInput {
         if changed {
             connection.send(Input::Key { id, code, pressed });
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn clipboard_shortcut(
+        &self,
+        id: u32,
+        connection: &Connection,
+        key: KeyCode,
+        pressed: bool,
+    ) -> bool {
+        let (code, copy) = match key {
+            KeyCode::KeyC => ("KeyC", true),
+            KeyCode::KeyV => ("KeyV", false),
+            _ => return false,
+        };
+        if self.keys.contains(code) {
+            return false;
+        }
+        if pressed && copy {
+            connection.send(Input::ClipboardCopy { id });
+        } else if pressed {
+            match Clipboard::pasteboard_text() {
+                Ok(text) => {
+                    connection.send(Input::ClipboardPaste { id, text });
+                }
+                Err(error) => eprintln!("Paste into remote Wayland: {error:#}"),
+            }
+        }
+        true
     }
 }
 

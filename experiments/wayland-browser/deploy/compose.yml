@@ -63,6 +63,8 @@ services:
 
   cosmic:
     <<: *cosmic-runtime
+    environment:
+      SUBTRACT_LINUX_BROWSER: "${SUBTRACT_LINUX_BROWSER:-0}"
     profiles: [cosmic]
     build:
       <<: *cosmic-build
@@ -89,6 +91,8 @@ services:
 
   cosmic-native:
     <<: *cosmic-runtime
+    environment:
+      SUBTRACT_LINUX_BROWSER: "${SUBTRACT_LINUX_BROWSER:-0}"
     profiles: [cosmic-native]
     build:
       <<: *cosmic-build

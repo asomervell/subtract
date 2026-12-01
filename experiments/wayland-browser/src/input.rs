@@ -24,6 +24,11 @@ pub(crate) struct BrowserSeat {
     keys: BTreeSet<u32>,
 }
 
+enum ClipboardShortcut {
+    Copy,
+    Paste(Option<String>),
+}
+
 impl BrowserSeat {
     pub(crate) fn handle(&mut self, desktop: &mut Desktop, control: Control, time: u32) {
         match control {
@@ -50,6 +55,12 @@ impl BrowserSeat {
         match input {
             Input::DismissPopups => desktop.close_popups(),
             Input::CloseWindow { id } => desktop.close_window(id),
+            Input::ClipboardCopy { id } => {
+                self.clipboard_shortcut(desktop, id, ClipboardShortcut::Copy, time)
+            }
+            Input::ClipboardPaste { id, text } => {
+                self.clipboard_shortcut(desktop, id, ClipboardShortcut::Paste(text), time)
+            }
             Input::ColorScheme { scheme } => {
                 if let Err(error) = appearance::apply(scheme) {
                     eprintln!("Set Linux appearance: {error}");
@@ -125,6 +136,31 @@ impl BrowserSeat {
         }
     }
 
+    fn clipboard_shortcut(
+        &mut self,
+        desktop: &mut Desktop,
+        id: u32,
+        shortcut: ClipboardShortcut,
+        time: u32,
+    ) {
+        let Some(shift) = desktop.clipboard_uses_shift(id) else {
+            return;
+        };
+        self.focus(desktop, id, time);
+        let code = match shortcut {
+            ClipboardShortcut::Copy => 46, // KEY_C
+            ClipboardShortcut::Paste(text) => {
+                if let Some(text) = text {
+                    desktop.install_clipboard(text);
+                }
+                47 // KEY_V
+            }
+        };
+        for (code, pressed) in clipboard_chord(&self.keys, code, shift) {
+            key_event(desktop, code, pressed, time);
+        }
+    }
+
     fn motion(&mut self, desktop: &mut Desktop, id: u32, location: Point<f64, Logical>, time: u32) {
         if desktop.window_surface(id).is_none()
             || location.x.abs() > 4096.0
@@ -191,6 +227,31 @@ impl BrowserSeat {
         }
         self.leave(desktop, time);
     }
+}
+
+fn clipboard_chord(keys: &BTreeSet<u32>, code: u32, shift: bool) -> Vec<(u32, bool)> {
+    const LEFT_CONTROL: u32 = 29;
+    const RIGHT_CONTROL: u32 = 97;
+    const LEFT_SHIFT: u32 = 42;
+    const RIGHT_SHIFT: u32 = 54;
+    const META: [u32; 2] = [125, 126];
+
+    let mut chord = Vec::with_capacity(12);
+    let release = META
+        .into_iter()
+        .chain([code])
+        .filter(|key| keys.contains(key));
+    chord.extend(release.clone().map(|key| (key, false)));
+    let press = [
+        (!keys.contains(&LEFT_CONTROL) && !keys.contains(&RIGHT_CONTROL)).then_some(LEFT_CONTROL),
+        (shift && !keys.contains(&LEFT_SHIFT) && !keys.contains(&RIGHT_SHIFT))
+            .then_some(LEFT_SHIFT),
+        Some(code),
+    ];
+    chord.extend(press.into_iter().flatten().map(|key| (key, true)));
+    chord.extend(press.into_iter().rev().flatten().map(|key| (key, false)));
+    chord.extend(release.map(|key| (key, true)));
+    chord
 }
 
 fn update_pressed(held: &mut BTreeSet<u32>, code: u32, pressed: bool) -> bool {
@@ -291,4 +352,35 @@ fn evdev_code(code: &str) -> Option<u32> {
         "MetaRight" => 126,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatches_native_clipboard_shortcuts_with_terminal_modifiers() {
+        assert_eq!(
+            clipboard_chord(&BTreeSet::from([125]), 46, false),
+            [
+                (125, false),
+                (29, true),
+                (46, true),
+                (46, false),
+                (29, false),
+                (125, true),
+            ]
+        );
+        assert_eq!(
+            clipboard_chord(&BTreeSet::from([97, 126]), 47, true),
+            [
+                (126, false),
+                (42, true),
+                (47, true),
+                (47, false),
+                (42, false),
+                (126, true),
+            ]
+        );
+    }
 }
