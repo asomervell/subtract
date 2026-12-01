@@ -78,10 +78,10 @@ test('two Wayland windows, popup input and session recovery', async ({ page, bro
   expect(initialNotes).not.toBe(initialReference);
 
   const referenceBeforeMove = await position(reference);
-  await dragTo(page, notes, { x: 60, y: 80 });
+  await dragTo(page, notes, { x: 60, y: 420 });
   const notesPosition = await position(notes);
   expect(notesPosition.x).toBeCloseTo(60, 0);
-  expect(notesPosition.y).toBeCloseTo(80, 0);
+  expect(notesPosition.y).toBeCloseTo(420, 0);
   expect(await position(reference)).toEqual(referenceBeforeMove);
 
   await dragTo(page, reference, { x: 800, y: 120 });

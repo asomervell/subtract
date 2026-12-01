@@ -26,11 +26,15 @@ pub(crate) struct BrowserSeat {
 impl BrowserSeat {
     pub(crate) fn handle(&mut self, desktop: &mut Desktop, control: Control, time: u32) {
         match control {
-            Control::Attach(id) if self.controller.is_none_or(|current| id > current) => {
+            Control::Attach { id, native }
+                if self.controller.is_none_or(|current| id > current) =>
+            {
+                desktop.set_native_controller(native.then_some(id));
                 self.release(desktop, time);
                 self.controller = Some(id);
             }
             Control::Detach(id) if self.controller == Some(id) => {
+                desktop.set_native_controller(None);
                 self.release(desktop, time);
                 self.controller = None;
             }

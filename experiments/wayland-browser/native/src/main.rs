@@ -1,5 +1,6 @@
 //! AppKit windows for a remote Wayland session, presented through Metal.
 
+mod clipboard;
 mod input;
 mod layout;
 mod metal;

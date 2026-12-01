@@ -9,6 +9,9 @@ publish = false
 anyhow = "1"
 base64 = "0.22"
 futures-util = { version = "0.3", features = ["sink"] }
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSString", "NSThread"] }
 png = "0.18"
 pollster = "0.4"
 serde = { version = "1", features = ["derive"] }

@@ -20,7 +20,7 @@ use smithay::{
     wayland::compositor::{SurfaceAttributes, TraversalAction, with_surface_tree_downward},
 };
 
-use super::{Desktop, Layer, bbox_from_surface_tree, title};
+use super::{Desktop, Layer, title};
 use crate::session::{Frame, Snapshot, Window};
 
 pub(super) fn refresh(
@@ -35,7 +35,9 @@ pub(super) fn refresh(
     let mut active = BTreeSet::new();
     let mut windows = Vec::new();
     for layer in desktop.layers() {
-        let bounds = bbox_from_surface_tree(&layer.surface, layer.origin);
+        let Some(bounds) = layer.bounds() else {
+            continue;
+        };
         if bounds.size.w <= 0
             || bounds.size.h <= 0
             || (layer.popup && !active.contains(&layer.window))
@@ -49,6 +51,7 @@ pub(super) fn refresh(
                 title: title(&layer.surface),
                 width: bounds.size.w,
                 height: bounds.size.h,
+                client_decorated: layer.client_decorated,
             });
         }
         let previous = snapshot.frames.get(&layer.id);

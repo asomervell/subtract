@@ -74,6 +74,20 @@ impl Workspace {
         let metal = self.metal.as_ref().context("Metal has not started")?;
         match update {
             Update::State { windows } => self.apply_state(event_loop, windows),
+            Update::ClipboardText { text } if !self.awaiting_state => {
+                if let Err(error) = crate::clipboard::set_text(&text) {
+                    eprintln!("Copy from Wayland to the Mac clipboard: {error:#}");
+                }
+                Ok(())
+            }
+            Update::MoveWindow { id } if !self.awaiting_state => {
+                if let Some(window) = self.windows.get_mut(&id)
+                    && !window.window.is_decorated()
+                {
+                    window.input.begin_window_drag(&window.window);
+                }
+                Ok(())
+            }
             Update::Frame(frame) if !self.awaiting_state => {
                 if let Some(window) = self.windows.get_mut(&frame.id) {
                     window.apply_frame(metal, frame)?;
@@ -141,6 +155,11 @@ impl Workspace {
             .windows
             .get_mut(&id)
             .context("native window was removed")?;
+        let event = if window.input.closes_window(&event) {
+            WindowEvent::CloseRequested
+        } else {
+            event
+        };
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(connection) = &self.connection {
@@ -248,6 +267,7 @@ impl AppWindow {
             .with_inner_size(LogicalSize::new(size.0, size.1))
             .with_position(position)
             .with_resizable(false)
+            .with_decorations(!snapshot.client_decorated)
             .with_accepts_first_mouse(true)
             .with_visible(false);
         let window = Arc::new(
@@ -272,12 +292,24 @@ impl AppWindow {
     fn update(&mut self, snapshot: &RemoteWindow) {
         self.title.clone_from(&snapshot.title);
         self.window.set_title(&self.title);
+        let decorated = !snapshot.client_decorated;
+        let decorations_changed = self.window.is_decorated() != decorated;
+        let restore_position = if decorations_changed {
+            let position = self.window.outer_position().ok();
+            self.window.set_decorations(decorated);
+            position
+        } else {
+            None
+        };
         let size = (snapshot.width, snapshot.height);
-        if self.size != size {
+        if self.size != size || decorations_changed {
             self.size = size;
             let _ = self
                 .window
                 .request_inner_size(LogicalSize::new(size.0, size.1));
+        }
+        if let Some(position) = restore_position {
+            self.window.set_outer_position(position);
         }
     }
 

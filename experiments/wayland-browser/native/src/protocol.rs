@@ -9,12 +9,15 @@ use serde::{Deserialize, Serialize};
 const MAX_SURFACE_SIZE: u32 = 2048;
 const MAX_PNG_BYTES: usize = 20 * 1024 * 1024;
 const MAX_WINDOWS: usize = 128;
+const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum Update {
     State { windows: Vec<Window> },
     Frame(Frame),
     RemoveSurface { id: u32, surface: u32 },
+    ClipboardText { text: String },
+    MoveWindow { id: u32 },
 }
 
 #[derive(Debug, Deserialize)]
@@ -23,6 +26,8 @@ pub(crate) struct Window {
     pub(crate) title: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    #[serde(default)]
+    pub(crate) client_decorated: bool,
 }
 
 #[derive(Debug)]
@@ -69,6 +74,8 @@ enum WireUpdate {
     State { windows: Vec<Window> },
     Frame(WireFrame),
     RemoveSurface { id: u32, surface: u32 },
+    ClipboardText { text: String },
+    MoveWindow { id: u32 },
 }
 
 #[derive(Deserialize)]
@@ -104,6 +111,14 @@ pub(crate) fn decode_update(message: &str) -> Result<Update> {
                 .with_context(|| format!("decode remote surface {}", frame.surface))?,
         })),
         WireUpdate::RemoveSurface { id, surface } => Ok(Update::RemoveSurface { id, surface }),
+        WireUpdate::ClipboardText { text } => {
+            ensure!(
+                text.len() <= MAX_CLIPBOARD_BYTES,
+                "remote clipboard text exceeds the size limit"
+            );
+            Ok(Update::ClipboardText { text })
+        }
+        WireUpdate::MoveWindow { id } => Ok(Update::MoveWindow { id }),
     }
 }
 
@@ -216,5 +231,28 @@ mod tests {
                 "pressed": true
             })
         );
+    }
+
+    #[test]
+    fn accepts_existing_window_snapshots_without_decoration_metadata() {
+        let update = decode_update(
+            r#"{"type":"state","windows":[{"id":1,"title":"Notes","width":360,"height":220}]}"#,
+        )
+        .expect("accept a snapshot from an older server");
+        let Update::State { windows } = update else {
+            panic!("expected a window snapshot, got {update:?}");
+        };
+        assert!(!windows[0].client_decorated);
+    }
+
+    #[test]
+    fn preserves_copied_link_text() {
+        let link = "https://example.com/search?q=café&lang=fr";
+        let message = json!({ "type": "clipboard_text", "text": link });
+        let update = decode_update(&message.to_string()).expect("accept a copied link");
+        let Update::ClipboardText { text } = update else {
+            panic!("expected clipboard text, got {update:?}");
+        };
+        assert_eq!(text, link);
     }
 }

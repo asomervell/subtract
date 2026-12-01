@@ -57,6 +57,11 @@ Command–Q and reopen the app. The same Wayland processes supply their current
 counters, and the Mac restores the positions saved at quit. Either frontend can
 view the running session. The most recent connection controls the seat.
 
+Apps that draw their own window chrome keep it in the native client. The
+compositor crops the image to the Wayland window geometry, which excludes
+shadow margins. When you copy plain text or a link from an app in the active
+native session, the text becomes available to paste on the Mac.
+
 For runtime checks, pass the app's executable to
 `experiments/wayland-browser/native/tests/verify-runtime.sh`. The script checks
 AppKit and Metal linkage, reports the running Linux process IDs, and checks the

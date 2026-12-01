@@ -8,6 +8,7 @@ pub(crate) struct Window {
     pub title: String,
     pub width: i32,
     pub height: i32,
+    pub client_decorated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +27,20 @@ pub(crate) struct Frame {
 pub(crate) struct Snapshot {
     pub windows: Vec<Window>,
     pub frames: BTreeMap<u32, Arc<Frame>>,
+    pub clipboard: Option<Arc<ClipboardText>>,
+    pub move_window: Option<Arc<WindowMove>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct ClipboardText {
+    pub controller: u64,
+    pub text: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct WindowMove {
+    pub controller: u64,
+    pub id: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +56,12 @@ pub(crate) enum Update<'a> {
     RemoveSurface {
         id: u32,
         surface: u32,
+    },
+    ClipboardText {
+        text: &'a str,
+    },
+    MoveWindow {
+        id: u32,
     },
 }
 
@@ -72,7 +93,7 @@ pub(crate) enum Input {
 
 #[derive(Debug)]
 pub(crate) enum Control {
-    Attach(u64),
+    Attach { id: u64, native: bool },
     Input(u64, Input),
     Detach(u64),
 }

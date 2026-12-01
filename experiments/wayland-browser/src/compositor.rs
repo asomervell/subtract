@@ -1,3 +1,4 @@
+mod clipboard;
 mod render;
 
 use std::{
@@ -12,19 +13,23 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use smithay::{
     backend::renderer::{pixman::PixmanRenderer, utils::on_commit_buffer_handler},
-    delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
+    delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_decoration,
+    delegate_xdg_shell,
     desktop::{
         WindowSurfaceType,
         utils::{bbox_from_surface_tree, under_from_surface_tree},
     },
     input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::wayland_server::{
-        Client, Display, DisplayHandle, ListeningSocket, Resource,
-        backend::{ClientData, ObjectId},
-        protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
+    reexports::{
+        wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecorationMode,
+        wayland_server::{
+            Client, Display, DisplayHandle, ListeningSocket, Resource,
+            backend::{ClientData, ObjectId},
+            protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
+        },
     },
-    utils::{Logical, Point, Serial},
+    utils::{Logical, Point, Rectangle, Serial},
     wayland::{
         buffer::BufferHandler,
         compositor::{
@@ -34,6 +39,7 @@ use smithay::{
         shell::xdg::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XdgPopupSurfaceData, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+            decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         shm::{ShmHandler, ShmState},
     },
@@ -42,7 +48,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     input::BrowserSeat,
-    session::{Control, Snapshot},
+    session::{ClipboardText, Control, Snapshot, WindowMove},
 };
 
 pub(crate) struct Desktop {
@@ -51,6 +57,10 @@ pub(crate) struct Desktop {
     shell: XdgShellState,
     seats: SeatState<Self>,
     output: Output,
+    _decorations: XdgDecorationState,
+    clipboard: clipboard::Clipboard,
+    native_controller: Option<u64>,
+    pending_move: Option<WindowMove>,
     pub(crate) seat: Seat<Self>,
     windows: BTreeMap<u32, ToplevelSurface>,
     popups: BTreeMap<u32, PopupSurface>,
@@ -105,7 +115,9 @@ impl SeatHandler for Desktop {
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seats
     }
-    fn focus_changed(&mut self, _: &Seat<Self>, _: Option<&WlSurface>) {}
+    fn focus_changed(&mut self, seat: &Seat<Self>, surface: Option<&WlSurface>) {
+        self.clipboard.focus(seat, surface);
+    }
     fn cursor_image(&mut self, _: &Seat<Self>, _: CursorImageStatus) {}
 }
 
@@ -122,11 +134,29 @@ impl XdgShellHandler for Desktop {
     }
 
     fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
-        popup.with_pending_state(|pending| pending.geometry = positioner.get_geometry());
+        let geometry = self.popup_geometry(&popup, positioner);
+        popup.with_pending_state(|pending| pending.geometry = geometry);
         if popup.send_configure().is_ok() {
             let id = self.allocate_id();
             self.popups.insert(id, popup);
             self.layout_changed = true;
+        }
+    }
+
+    fn move_request(&mut self, toplevel: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        let Some(controller) = self.native_controller else {
+            return;
+        };
+        if Seat::<Self>::from_resource(&seat).as_ref() != Some(&self.seat)
+            || !self
+                .seat
+                .get_pointer()
+                .is_some_and(|pointer| pointer.has_grab(serial))
+        {
+            return;
+        }
+        if let Some((&id, _)) = self.windows.iter().find(|(_, window)| **window == toplevel) {
+            self.pending_move = Some(WindowMove { controller, id });
         }
     }
 
@@ -135,7 +165,8 @@ impl XdgShellHandler for Desktop {
     }
 
     fn reposition_request(&mut self, popup: PopupSurface, positioner: PositionerState, token: u32) {
-        popup.with_pending_state(|pending| pending.geometry = positioner.get_geometry());
+        let geometry = self.popup_geometry(&popup, positioner);
+        popup.with_pending_state(|pending| pending.geometry = geometry);
         popup.send_repositioned(token);
     }
 
@@ -156,11 +187,31 @@ impl XdgShellHandler for Desktop {
     }
 }
 
+impl XdgDecorationHandler for Desktop {
+    fn new_decoration(&mut self, toplevel: ToplevelSurface) {
+        configure_decoration(toplevel, DecorationMode::ServerSide);
+    }
+
+    fn request_mode(&mut self, toplevel: ToplevelSurface, mode: DecorationMode) {
+        configure_decoration(toplevel, mode);
+    }
+
+    fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+        configure_decoration(toplevel, DecorationMode::ServerSide);
+    }
+}
+
+fn configure_decoration(toplevel: ToplevelSurface, mode: DecorationMode) {
+    toplevel.with_pending_state(|state| state.decoration_mode = Some(mode));
+    toplevel.send_pending_configure();
+}
+
 delegate_compositor!(Desktop);
 delegate_output!(Desktop);
 delegate_seat!(Desktop);
 delegate_shm!(Desktop);
 delegate_xdg_shell!(Desktop);
+delegate_xdg_decoration!(Desktop);
 
 #[derive(Clone)]
 struct Layer {
@@ -169,6 +220,19 @@ struct Layer {
     surface: WlSurface,
     origin: Point<i32, Logical>,
     popup: bool,
+    client_decorated: bool,
+}
+
+impl Layer {
+    fn bounds(&self) -> Option<Rectangle<i32, Logical>> {
+        let bounds = bbox_from_surface_tree(&self.surface, self.origin);
+        if let Some(mut geometry) = window_geometry(&self.surface) {
+            geometry.loc += self.origin;
+            bounds.intersection(geometry)
+        } else {
+            Some(bounds)
+        }
+    }
 }
 
 impl Desktop {
@@ -200,6 +264,10 @@ impl Desktop {
             compositor: CompositorState::new::<Self>(display),
             shm: ShmState::new::<Self>(display, vec![]),
             shell: XdgShellState::new::<Self>(display),
+            _decorations: XdgDecorationState::new::<Self>(display),
+            clipboard: clipboard::Clipboard::new(display),
+            native_controller: None,
+            pending_move: None,
             seats,
             output,
             seat,
@@ -209,6 +277,12 @@ impl Desktop {
             layout_changed: false,
             next_id: 1,
         })
+    }
+
+    pub(crate) fn set_native_controller(&mut self, controller: Option<u64>) {
+        self.native_controller = controller;
+        self.pending_move = None;
+        self.clipboard.controller(controller);
     }
 
     fn allocate_id(&mut self) -> u32 {
@@ -225,8 +299,9 @@ impl Desktop {
                     window: id,
                     id,
                     surface: window.wl_surface().clone(),
-                    origin: (0, 0).into(),
+                    origin: Point::from((0, 0)) - window_geometry_offset(window.wl_surface()),
                     popup: false,
+                    client_decorated: client_decorated(window),
                 });
             }
         }
@@ -257,9 +332,33 @@ impl Desktop {
                 surface,
                 origin,
                 popup: true,
+                client_decorated: false,
             });
         }
         layers
+    }
+
+    fn popup_geometry(
+        &self,
+        popup: &PopupSurface,
+        positioner: PositionerState,
+    ) -> Rectangle<i32, Logical> {
+        let Some(parent) = popup.get_parent_surface() else {
+            return positioner.get_geometry();
+        };
+        let layers = self.layers();
+        let Some(parent) = layers.iter().find(|layer| layer.surface == parent) else {
+            return positioner.get_geometry();
+        };
+        let Some(mut viewport) = layers
+            .iter()
+            .find(|layer| layer.id == parent.window)
+            .and_then(Layer::bounds)
+        else {
+            return positioner.get_geometry();
+        };
+        viewport.loc = viewport.loc - parent.origin - window_geometry_offset(&parent.surface);
+        positioner.get_unconstrained_geometry(viewport)
     }
 
     pub(crate) fn hit(
@@ -272,6 +371,9 @@ impl Desktop {
             .rev()
             .filter(|layer| layer.window == id)
             .find_map(|layer| {
+                if !layer.bounds()?.contains(at.to_i32_floor()) {
+                    return None;
+                }
                 under_from_surface_tree(&layer.surface, at, layer.origin, WindowSurfaceType::ALL)
                     .map(|(surface, loc)| (surface, loc.to_f64()))
             })
@@ -305,14 +407,27 @@ impl Desktop {
 }
 
 fn window_geometry_offset(surface: &WlSurface) -> Point<i32, Logical> {
+    window_geometry(surface).map_or_else(|| (0, 0).into(), |geometry| geometry.loc)
+}
+
+fn window_geometry(surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
     with_states(surface, |states| {
         states
             .cached_state
             .get::<SurfaceCachedState>()
             .current()
             .geometry
-            .map_or_else(|| (0, 0).into(), |geometry| geometry.loc)
     })
+}
+
+fn client_decorated(window: &ToplevelSurface) -> bool {
+    let surface = window.wl_surface();
+    match window.current_state().decoration_mode {
+        Some(DecorationMode::ClientSide) => true,
+        Some(_) => false,
+        None => window_geometry(surface)
+            .is_some_and(|geometry| geometry != bbox_from_surface_tree(surface, (0, 0))),
+    }
 }
 
 fn title(surface: &WlSurface) -> String {
@@ -360,7 +475,16 @@ pub(crate) fn run(
                 return Err(anyhow::anyhow!("Wayland demo exited with {status}"));
             }
         }
-        if render::refresh(&mut desktop, &mut renderer, &mut snapshot) {
+        let mut changed = render::refresh(&mut desktop, &mut renderer, &mut snapshot);
+        if let Some((controller, text)) = desktop.clipboard.take() {
+            snapshot.clipboard = Some(Arc::new(ClipboardText { controller, text }));
+            changed = true;
+        }
+        if let Some(movement) = desktop.pending_move.take() {
+            snapshot.move_window = Some(Arc::new(movement));
+            changed = true;
+        }
+        if changed {
             updates.send_replace(snapshot.clone());
         }
         for layer in desktop.layers() {

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use winit::{
-    dpi::{PhysicalPosition, PhysicalSize},
+    dpi::{LogicalPosition, PhysicalPosition, PhysicalSize},
     event::{ElementState, KeyEvent, MouseButton, WindowEvent},
     keyboard::{KeyCode, ModifiersState, PhysicalKey},
     window::Window,
@@ -14,6 +14,9 @@ use crate::{protocol::Input, session::Connection};
 #[derive(Default)]
 pub(crate) struct WindowInput {
     point: Option<(f64, f64)>,
+    cursor: Option<LogicalPosition<f64>>,
+    primary_press: Option<LogicalPosition<f64>>,
+    drag_anchor: Option<LogicalPosition<f64>>,
     buttons: BTreeSet<u8>,
     keys: BTreeSet<String>,
     modifiers: ModifiersState,
@@ -30,9 +33,15 @@ impl WindowInput {
     ) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.point = logical_position(position, window.inner_size(), size);
-                if let Some((x, y)) = self.point {
-                    connection.send(Input::PointerMove { id, x, y });
+                let cursor = position.to_logical(window.scale_factor());
+                self.cursor = Some(cursor);
+                if let Some(anchor) = self.drag_anchor {
+                    move_native_window(window, anchor, cursor);
+                } else {
+                    self.point = logical_position(position, window.inner_size(), size);
+                    if let Some((x, y)) = self.point {
+                        connection.send(Input::PointerMove { id, x, y });
+                    }
                 }
             }
             WindowEvent::CursorLeft { .. } => connection.send(Input::PointerLeave { id }),
@@ -47,6 +56,9 @@ impl WindowInput {
     }
 
     pub(crate) fn blur(&mut self, id: u32, connection: &Connection) {
+        self.cursor = None;
+        self.primary_press = None;
+        self.drag_anchor = None;
         for code in std::mem::take(&mut self.keys) {
             connection.send(Input::Key {
                 id,
@@ -70,6 +82,26 @@ impl WindowInput {
         connection.send(Input::DismissPopups);
     }
 
+    pub(crate) fn begin_window_drag(&mut self, window: &Window) {
+        if self.drag_anchor.is_none()
+            && let (Some(anchor), Some(cursor)) = (self.primary_press, self.cursor)
+        {
+            self.drag_anchor = Some(anchor);
+            move_native_window(window, anchor, cursor);
+        }
+    }
+
+    pub(crate) fn closes_window(&self, event: &WindowEvent) -> bool {
+        self.modifiers.super_key()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { event, .. }
+                    if event.physical_key == PhysicalKey::Code(KeyCode::KeyW)
+                        && event.state == ElementState::Pressed
+                        && !event.repeat
+            )
+    }
+
     fn button(
         &mut self,
         id: u32,
@@ -91,6 +123,10 @@ impl WindowInput {
             self.buttons.remove(&button)
         };
         if changed {
+            if button == 0 {
+                self.primary_press = if pressed { self.cursor } else { None };
+                self.drag_anchor = None;
+            }
             connection.send(Input::PointerButton {
                 id,
                 x,
@@ -128,6 +164,21 @@ impl WindowInput {
         if changed {
             connection.send(Input::Key { id, code, pressed });
         }
+    }
+}
+
+fn move_native_window(window: &Window, anchor: LogicalPosition<f64>, cursor: LogicalPosition<f64>) {
+    let Ok(origin) = window.outer_position() else {
+        return;
+    };
+    let scale = window.scale_factor();
+    let delta_x = ((cursor.x - anchor.x) * scale).round() as i32;
+    let delta_y = ((cursor.y - anchor.y) * scale).round() as i32;
+    if delta_x != 0 || delta_y != 0 {
+        window.set_outer_position(PhysicalPosition::new(
+            origin.x.saturating_add(delta_x),
+            origin.y.saturating_add(delta_y),
+        ));
     }
 }
 

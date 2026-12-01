@@ -55,10 +55,13 @@ async fn upgrade(
     if !same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let native = headers
+        .get("x-subtract-native")
+        .is_some_and(|value| value == "1");
     request
         .max_message_size(4096)
         .max_frame_size(4096)
-        .on_upgrade(move |socket| session(socket, state))
+        .on_upgrade(move |socket| session(socket, state, native))
 }
 
 fn same_origin(headers: &HeaderMap) -> bool {
@@ -80,9 +83,14 @@ fn same_origin(headers: &HeaderMap) -> bool {
     })
 }
 
-async fn session(mut socket: WebSocket, mut state: WebState) {
+async fn session(mut socket: WebSocket, mut state: WebState, native: bool) {
     let id = state.next_client.fetch_add(1, Ordering::Relaxed);
-    if state.input.send(Control::Attach(id)).await.is_err() {
+    if state
+        .input
+        .send(Control::Attach { id, native })
+        .await
+        .is_err()
+    {
         return;
     }
     let _ = transmit(&mut socket, &mut state, id).await;
@@ -91,13 +99,13 @@ async fn session(mut socket: WebSocket, mut state: WebState) {
 
 async fn transmit(socket: &mut WebSocket, state: &mut WebState, id: u64) -> anyhow::Result<()> {
     let mut previous = state.snapshot.borrow_and_update().clone();
-    send_changes(socket, None, &previous).await?;
+    send_changes(socket, id, None, &previous).await?;
     loop {
         tokio::select! {
             changed = state.snapshot.changed() => {
                 changed?;
                 let next = state.snapshot.borrow_and_update().clone();
-                send_changes(socket, Some(&previous), &next).await?;
+                send_changes(socket, id, Some(&previous), &next).await?;
                 previous = next;
             }
             message = socket.recv() => match message {
@@ -115,6 +123,7 @@ async fn transmit(socket: &mut WebSocket, state: &mut WebState, id: u64) -> anyh
 
 async fn send_changes(
     socket: &mut WebSocket,
+    id: u64,
     previous: Option<&Snapshot>,
     next: &Snapshot,
 ) -> anyhow::Result<()> {
@@ -128,6 +137,30 @@ async fn send_changes(
         .await?;
     }
     if let Some(old) = previous {
+        if let Some(clipboard) = &next.clipboard
+            && clipboard.controller == id
+            && old
+                .clipboard
+                .as_ref()
+                .is_none_or(|value| !Arc::ptr_eq(value, clipboard))
+        {
+            send(
+                socket,
+                Update::ClipboardText {
+                    text: &clipboard.text,
+                },
+            )
+            .await?;
+        }
+        if let Some(movement) = &next.move_window
+            && movement.controller == id
+            && old
+                .move_window
+                .as_ref()
+                .is_none_or(|value| !Arc::ptr_eq(value, movement))
+        {
+            send(socket, Update::MoveWindow { id: movement.id }).await?;
+        }
         for (surface, frame) in &old.frames {
             if !next.frames.contains_key(surface) {
                 send(

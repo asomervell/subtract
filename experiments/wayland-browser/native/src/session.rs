@@ -93,6 +93,9 @@ impl Endpoint {
             header::ORIGIN,
             HeaderValue::from_str(&format!("http://{}", self.authority))?,
         );
+        request
+            .headers_mut()
+            .insert("x-subtract-native", HeaderValue::from_static("1"));
         Ok(request)
     }
 }
@@ -231,6 +234,7 @@ mod tests {
             assert_eq!(request.uri().path(), "/session");
             assert_eq!(request.uri().authority().expect("authority"), authority);
             assert_eq!(request.headers()[header::ORIGIN], origin);
+            assert_eq!(request.headers()["x-subtract-native"], "1");
         }
     }
 
