@@ -139,6 +139,21 @@ frame IDs to compare the Linux send cadence with Mac arrival cadence without
 comparing wall clocks. It reports bounds for delivery delay when matched traffic
 in both directions gives a consistent clock offset range.
 
+For the Tailscale relay path, use the hop-trace launcher to capture the
+loopback relay and native app in a single Mac log. Use the matching build Mac
+relay log as the third input.
+
+```sh
+python3 experiments/wayland-browser/tests/trace-scroll.py linux-scroll.log "$trace" \
+  --relay-log build-relay.log
+```
+
+Both relays timestamp the return of the read and write that carry the final
+byte of a traced frame. The report shows how much adjacent frame spacing
+changes at each socket hop. The Tailscale interval includes the sending and
+receiving hosts’ socket queues, and the final interval includes the M5’s
+loopback socket and its native WebSocket reader.
+
 ## Draw an app on the client
 
 The optional Scene Editor runs its document, input, and layout in the Linux

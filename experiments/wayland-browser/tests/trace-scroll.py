@@ -56,7 +56,7 @@ def elapsed(event, end, start):
     return None
 
 
-def report(server, mac):
+def report(server, mac, relay):
     wheel = mac["wayland_scroll_input"]
     if not wheel:
         raise ValueError("the Mac trace contains no scroll gestures")
@@ -144,14 +144,66 @@ def report(server, mac):
         where = "unknown" if commit is None else f"{commit:.1f} ms"
         print(f"Frame {frame}: arrival gap {receive:.1f} ms, send-start gap {send:.1f} ms, "
               f"Wayland commit gap {where}, {size} bytes")
+    if relay is not None:
+        report_hops(joined, gesture, relay, mac["wayland_trace_mac_relay"])
+
+
+def relay_frames(events, frames):
+    matched = [row for row in events if row["frame"] in frames]
+    if len({row["connection"] for row in matched}) != 1:
+        raise ValueError("expected one matching connection in each relay log")
+    return {row["frame"]: row for row in matched}
+
+
+def report_hops(joined, gesture, build_events, mac_events):
+    ids = {row["frame"] for row, *_ in joined}
+    build = relay_frames(build_events, ids)
+    mac = relay_frames(mac_events, ids)
+    previous = None
+    pairs = []
+    writes = ([], [])
+    for client, _, _, sent in joined:
+        frame = client["frame"]
+        received = float(client["received_ms"])
+        burst = gesture(received)
+        if burst is None or frame not in build or frame not in mac:
+            previous = None
+            continue
+        on_build, on_mac = build[frame], mac[frame]
+        stages = [float(sent["send_start_ms"]), float(sent["send_return_ms"]), float(on_build["read_ms"]),
+                  float(on_build["write_ms"]), float(on_mac["read_ms"]),
+                  float(on_mac["write_ms"]), received]
+        for group, row in zip(writes, (on_build, on_mac)):
+            group.append(float(row["max_write_ms"]))
+        if previous is not None and previous[0] == burst:
+            spacing = [now - then for now, then in zip(stages, previous[1])]
+            pairs.append((spacing[-1], frame, spacing, int(sent["bytes"])))
+        previous = (burst, stages)
+    if not pairs:
+        raise ValueError("no consecutive active frames matched both relay logs")
+
+    hops = ["Linux socket write", "Linux socket to build relay", "Build relay read to write", "Tailscale socket hop",
+            "M5 relay read to write", "M5 loopback to native WebSocket read"]
+    print(f"\nRelay comparison across {len(pairs)} fully matched frame gaps")
+    for name, values in zip(("Build relay", "M5 relay"), writes):
+        output(f"{name} longest chunk write per frame", values)
+    for index, hop in enumerate(hops):
+        output(f"Gap added at {hop}", [row[2][index + 1] - row[2][index] for row in pairs])
+    for arrival, frame, spacing, size in sorted(pairs, reverse=True)[:5]:
+        print(f"Frame {frame}: arrival gap {arrival:.1f} ms, {size} bytes")
+        print("  " + ", ".join(f"{name} {value:.1f} ms" for name, value in zip(
+            ("Linux send start", "Linux send return", "build read", "build write", "M5 read", "M5 write", "native read"),
+            spacing)))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("linux_log", type=Path)
     parser.add_argument("mac_log", type=Path)
+    parser.add_argument("--relay-log", type=Path, help="build Mac relay log")
     args = parser.parse_args()
     try:
-        report(read_events(args.linux_log), read_events(args.mac_log))
+        relay = read_events(args.relay_log)["wayland_trace_relay"] if args.relay_log else None
+        report(read_events(args.linux_log), read_events(args.mac_log), relay)
     except (KeyError, ValueError) as error:
         parser.exit(1, f"{error}\n")
