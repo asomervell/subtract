@@ -11,6 +11,7 @@ RuntimeDirectoryMode=0700
 UMask=0077
 EnvironmentFile=/etc/subtract/workspaces/%i/config
 Environment=TAILCAT_ADDR_FILE=/run/subtract-tailcat-%i/address
+Environment=XDG_CONFIG_HOME=/run/subtract-tailcat-%i
 ExecStartPre=+/usr/local/libexec/subtract-stage-tailcat-key %i
 ExecStart=/usr/local/bin/tailcat serve --key=/run/subtract-tailcat-%i/server.private.json --allow=${CLIENT_PUBLIC_KEY} --log 8080:${WORKSPACE_PORT}
 StandardOutput=null

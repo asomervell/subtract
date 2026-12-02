@@ -41,7 +41,7 @@ trap 'rm -f "$manifest"' EXIT
 bash "$pilot_dir/render-workspace.sh" "$name" "$image" >"$manifest"
 install -d -m 0700 "$state"
 if [[ ! -f "$state/server.private.json" ]]; then
-    tailcat genkey --fixed-region --key="$state/server.private.json" >/dev/null
+    XDG_CONFIG_HOME="$state" tailcat genkey --fixed-region --key="$state/server.private.json" >/dev/null
 fi
 if [[ ! -f "$state/config" ]]; then
     printf '%s\n' "$expected" >"$state/config.new"
