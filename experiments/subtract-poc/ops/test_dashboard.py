@@ -42,6 +42,14 @@ class DashboardConfigurationTests(unittest.TestCase):
         self.assertNotIn("STRIPE_TEST_PRICE_ID", settings["dashboard_environment"])
         self.assertNotIn("STRIPE_TEST_SECRET_KEY", settings["dashboard_secret_parameters"])
 
+    def test_preview_is_only_available_in_the_personal_pilot(self):
+        with self.assertRaises(ValueError):
+            dashboard_settings(self.project, self.digest, self.config, personal_pilot=False, preview_mac=True)
+        self.project.put_parameter.assert_not_called()
+        settings = dashboard_settings(self.project, self.digest, self.config, personal_pilot=True, preview_mac=True)
+        self.assertTrue(settings["dashboard_environment"]["MAC_DOWNLOAD_FILE"].endswith("-Preview-Apple-Silicon.zip"))
+        self.assertNotIn("STRIPE_TEST_SECRET_KEY", settings["dashboard_secret_parameters"])
+
     def test_team_deployment_requires_complete_checkout_configuration(self):
         with self.assertRaises(ValueError):
             dashboard_settings(self.project, self.digest, self.config, personal_pilot=False, notarized_mac=True)

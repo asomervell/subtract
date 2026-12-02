@@ -54,7 +54,9 @@ pub(crate) fn home(
     accepting: bool,
 ) -> Response {
     let csrf = csrf(session);
-    let download = if settings.mac_download.is_some() {
+    let download = if settings.has_mac_preview() {
+        r#"<a class="button" href="/download/macos" title="Ad hoc signed Apple Silicon build">Download Mac preview</a>"#
+    } else if settings.mac_download.is_some() {
         r#"<a class="button" href="/download/macos">Download for Mac</a>"#
     } else {
         ""

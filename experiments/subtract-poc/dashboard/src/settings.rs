@@ -3,6 +3,9 @@ use std::{collections::BTreeSet, env, path::PathBuf};
 use laravel::http::client::{Client, reqwest::redirect::Policy};
 use url::Url;
 
+pub(crate) const MAC_PREVIEW_ZIP: &str = "Subtract-Pilot-Preview-Apple-Silicon.zip";
+pub(crate) const MAC_RELEASE_ZIP: &str = "Subtract-Team-Pilot.zip";
+
 pub(crate) struct Settings {
     pub(crate) origin: Url,
     pub(crate) beta_emails: BTreeSet<String>,
@@ -72,6 +75,13 @@ impl Settings {
 
     pub(crate) fn allows_email(&self, email: &str) -> bool {
         self.beta_emails.contains(&email.to_ascii_lowercase())
+    }
+
+    pub(crate) fn has_mac_preview(&self) -> bool {
+        self.mac_download
+            .as_deref()
+            .and_then(std::path::Path::file_name)
+            .is_some_and(|name| name == MAC_PREVIEW_ZIP)
     }
 }
 

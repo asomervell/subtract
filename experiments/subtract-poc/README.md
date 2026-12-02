@@ -57,6 +57,8 @@ Create a private JSON file (mode 0600) with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_S
 
 For a one-person pilot, add the Google account under **Test users** in Google Auth Platform. Supply the same three Google and invite fields with a single email in `SUBTRACT_BETA_EMAILS`. Run `open-dashboard` with `--personal-pilot` to enable sign-in and Computer provisioning. Add `--notarized-mac` once the dashboard image includes the verified Mac ZIP. The one-person pilot keeps checkout off.
 
+To offer an ad hoc signed Apple Silicon preview to the personal pilot account, place `Subtract-Pilot-Preview-Apple-Silicon.zip` in the dashboard build context and use `--personal-pilot --preview-mac`. The download requires sign-in. Replace the preview with the notarized build when it is available.
+
 ## Acceptance
 
 Use two allowlisted accounts. Each signs in and starts a Small Computer. Check that the other account cannot access its Computer, device grant, disk, or workspace endpoints. Pair both Macs, confirm that copying a grant to the other Mac is rejected, and verify that revoking an active device disconnects it. Resize one Computer, verify that its files persist, and confirm that Docker operates within the guest.

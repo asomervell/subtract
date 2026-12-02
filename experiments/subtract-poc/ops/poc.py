@@ -211,8 +211,10 @@ test "$denied" = '{"Allow":false}'
     apply_settings(project, {"enable_relay_endpoint": True})
 
 
-def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac=False):
+def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac=False, preview_mac=False):
     image = image_ref(project, "dashboard", digest)
+    if preview_mac and (not personal_pilot or notarized_mac):
+        raise ValueError("The Mac preview is available only in the personal pilot.")
     email = r"[^,\s@]+@[^,\s@]+"
     required = {
         "GOOGLE_CLIENT_ID": r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com",
@@ -243,6 +245,8 @@ def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac
     environment = {key: value for key, value in config.items() if key not in secrets}
     if notarized_mac:
         environment["MAC_DOWNLOAD_FILE"] = "/opt/subtract-download/Subtract-Team-Pilot.zip"
+    elif preview_mac:
+        environment["MAC_DOWNLOAD_FILE"] = "/opt/subtract-download/Subtract-Pilot-Preview-Apple-Silicon.zip"
     return {
         "enable_relay_endpoint": True,
         "enable_public_endpoints": True,
@@ -252,7 +256,7 @@ def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac
     }
 
 
-def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_mac=False):
+def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_mac=False, preview_mac=False):
     settings = project.outputs()
     verify_relay_dns(settings)
     execute(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
@@ -262,7 +266,7 @@ def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_
             raise ValueError("Use a dashboard configuration file readable only by its owner.")
         config = json.load(file)
     apply_settings(project, dashboard_settings(
-        project, digest, config, personal_pilot=personal_pilot, notarized_mac=notarized_mac,
+        project, digest, config, personal_pilot=personal_pilot, notarized_mac=notarized_mac, preview_mac=preview_mac,
     ))
 
 
@@ -300,8 +304,11 @@ def main():
     dashboard = sub.add_parser("open-dashboard")
     dashboard.add_argument("digest")
     dashboard.add_argument("configuration")
-    dashboard.add_argument("--notarized-mac", action="store_true",
-                           help="Confirm the dashboard image embeds the verified notarized Mac archive.")
+    mac_download = dashboard.add_mutually_exclusive_group()
+    mac_download.add_argument("--notarized-mac", action="store_true",
+                              help="Confirm the dashboard image embeds the verified notarized Mac archive.")
+    mac_download.add_argument("--preview-mac", action="store_true",
+                              help="Offer the ad hoc signed Mac archive to the personal pilot account.")
     dashboard.add_argument("--personal-pilot", action="store_true",
                            help="Allow one Google tester to provision Computers without checkout.")
     costs = sub.add_parser("cost-report")
@@ -324,7 +331,8 @@ def main():
             "install-relay": (install_relay, (getattr(options, "digest", None),)),
             "open-relay": (open_relay, ()),
             "open-dashboard": (lambda digest, config: open_dashboard(
-                project, digest, config, personal_pilot=options.personal_pilot, notarized_mac=options.notarized_mac),
+                project, digest, config, personal_pilot=options.personal_pilot,
+                notarized_mac=options.notarized_mac, preview_mac=options.preview_mac),
                 (getattr(options, "digest", None), getattr(options, "configuration", None))),
             "cost-report": (cost_report, (getattr(options, "start", None), getattr(options, "end", None))),
             "poc-down": (poc_down, ()),

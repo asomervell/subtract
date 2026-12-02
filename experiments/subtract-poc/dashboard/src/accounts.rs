@@ -6,7 +6,11 @@ use laravel::prelude::*;
 use laravel::{Result, abort, abort_with};
 use uuid::Uuid;
 
-use crate::{computers, settings::Settings, ui};
+use crate::{
+    computers,
+    settings::{MAC_PREVIEW_ZIP, MAC_RELEASE_ZIP, Settings},
+    ui,
+};
 
 const ACCOUNT_ID: &str = "subtract_account";
 
@@ -89,8 +93,13 @@ pub(crate) async fn sign_out(session: Session) -> Result<Redirect> {
 pub(crate) async fn download(session: Session, settings: Inject<Settings>) -> Result<File> {
     require(&session, &settings).await?;
     let path = settings.mac_download.as_ref().ok_or_else(|| abort(404))?;
+    let filename = if settings.has_mac_preview() {
+        MAC_PREVIEW_ZIP
+    } else {
+        MAC_RELEASE_ZIP
+    };
     Ok(File::download(path)
-        .name("Subtract-Team-Pilot.zip")
+        .name(filename)
         .content_type("application/zip")
         .with_header(header::CACHE_CONTROL, "no-store")
         .with_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
