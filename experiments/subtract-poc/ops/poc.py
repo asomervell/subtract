@@ -211,7 +211,7 @@ test "$denied" = '{"Allow":false}'
     apply_settings(project, {"enable_relay_endpoint": True})
 
 
-def dashboard_settings(project, digest, config, *, personal_pilot):
+def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac=False):
     image = image_ref(project, "dashboard", digest)
     email = r"[^,\s@]+@[^,\s@]+"
     required = {
@@ -220,6 +220,8 @@ def dashboard_settings(project, digest, config, *, personal_pilot):
         "SUBTRACT_BETA_EMAILS": email,
     }
     if not personal_pilot:
+        if not notarized_mac:
+            raise ValueError("The team deployment requires a verified notarized Mac archive.")
         required = {**required, "SUBTRACT_BETA_EMAILS": rf"{email}(?:,\s*{email})*",
                     "STRIPE_TEST_SECRET_KEY": r"sk_test_[A-Za-z0-9_]{16,256}",
                     "STRIPE_TEST_WEBHOOK_SECRET": r"whsec_[A-Za-z0-9_]{16,256}",
@@ -239,7 +241,7 @@ def dashboard_settings(project, digest, config, *, personal_pilot):
     arns = {key: f"arn:aws:ssm:{REGION}:{project.account}:parameter{runtime_name(name)}"
             for key, name in secrets.items()}
     environment = {key: value for key, value in config.items() if key not in secrets}
-    if not personal_pilot:
+    if notarized_mac:
         environment["MAC_DOWNLOAD_FILE"] = "/opt/subtract-download/Subtract-Team-Pilot.zip"
     return {
         "enable_relay_endpoint": True,
@@ -250,7 +252,7 @@ def dashboard_settings(project, digest, config, *, personal_pilot):
     }
 
 
-def open_dashboard(project, digest, configuration, *, personal_pilot):
+def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_mac=False):
     settings = project.outputs()
     verify_relay_dns(settings)
     execute(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
@@ -259,7 +261,9 @@ def open_dashboard(project, digest, configuration, *, personal_pilot):
         if os.fstat(file.fileno()).st_mode & 0o077:
             raise ValueError("Use a dashboard configuration file readable only by its owner.")
         config = json.load(file)
-    apply_settings(project, dashboard_settings(project, digest, config, personal_pilot=personal_pilot))
+    apply_settings(project, dashboard_settings(
+        project, digest, config, personal_pilot=personal_pilot, notarized_mac=notarized_mac,
+    ))
 
 
 def cost_report(project, start, end):
@@ -296,11 +300,10 @@ def main():
     dashboard = sub.add_parser("open-dashboard")
     dashboard.add_argument("digest")
     dashboard.add_argument("configuration")
-    audience = dashboard.add_mutually_exclusive_group(required=True)
-    audience.add_argument("--notarized-mac", action="store_true",
-                          help="Confirm the team dashboard image embeds the verified notarized Mac archive.")
-    audience.add_argument("--personal-pilot", action="store_true",
-                          help="Allow one Google tester to provision Computers without checkout or Mac downloads.")
+    dashboard.add_argument("--notarized-mac", action="store_true",
+                           help="Confirm the dashboard image embeds the verified notarized Mac archive.")
+    dashboard.add_argument("--personal-pilot", action="store_true",
+                           help="Allow one Google tester to provision Computers without checkout.")
     costs = sub.add_parser("cost-report")
     costs.add_argument("start")
     costs.add_argument("end")
@@ -308,6 +311,8 @@ def main():
     down.add_argument("--execute", action="store_true", required=True,
                       help="Freeze the POC, preserve recovery snapshots, and remove its infrastructure.")
     options = parser.parse_args()
+    if options.action == "open-dashboard" and not (options.personal_pilot or options.notarized_mac):
+        dashboard.error("choose --personal-pilot or provide the team build with --notarized-mac")
     try:
         project = Project()
         actions = {
@@ -319,7 +324,7 @@ def main():
             "install-relay": (install_relay, (getattr(options, "digest", None),)),
             "open-relay": (open_relay, ()),
             "open-dashboard": (lambda digest, config: open_dashboard(
-                project, digest, config, personal_pilot=options.personal_pilot),
+                project, digest, config, personal_pilot=options.personal_pilot, notarized_mac=options.notarized_mac),
                 (getattr(options, "digest", None), getattr(options, "configuration", None))),
             "cost-report": (cost_report, (getattr(options, "start", None), getattr(options, "end", None))),
             "poc-down": (poc_down, ()),

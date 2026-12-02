@@ -34,9 +34,17 @@ class DashboardConfigurationTests(unittest.TestCase):
             dashboard_settings(self.project, self.digest, config, personal_pilot=True)
         self.project.put_parameter.assert_not_called()
 
+    def test_personal_pilot_can_offer_the_notarized_mac_app_without_checkout(self):
+        settings = dashboard_settings(
+            self.project, self.digest, self.config, personal_pilot=True, notarized_mac=True,
+        )
+        self.assertIn("MAC_DOWNLOAD_FILE", settings["dashboard_environment"])
+        self.assertNotIn("STRIPE_TEST_PRICE_ID", settings["dashboard_environment"])
+        self.assertNotIn("STRIPE_TEST_SECRET_KEY", settings["dashboard_secret_parameters"])
+
     def test_team_deployment_requires_complete_checkout_configuration(self):
         with self.assertRaises(ValueError):
-            dashboard_settings(self.project, self.digest, self.config, personal_pilot=False)
+            dashboard_settings(self.project, self.digest, self.config, personal_pilot=False, notarized_mac=True)
         self.project.put_parameter.assert_not_called()
 
         config = {
@@ -44,6 +52,11 @@ class DashboardConfigurationTests(unittest.TestCase):
             "STRIPE_TEST_WEBHOOK_SECRET": "whsec_" + "a" * 24,
             "STRIPE_TEST_PRICE_ID": "price_" + "a" * 16,
         }
-        settings = dashboard_settings(self.project, self.digest, config, personal_pilot=False)
+        with self.assertRaises(ValueError):
+            dashboard_settings(self.project, self.digest, config, personal_pilot=False)
+        self.project.put_parameter.assert_not_called()
+        settings = dashboard_settings(
+            self.project, self.digest, config, personal_pilot=False, notarized_mac=True,
+        )
         self.assertIn("MAC_DOWNLOAD_FILE", settings["dashboard_environment"])
         self.assertIn("STRIPE_TEST_WEBHOOK_SECRET", settings["dashboard_secret_parameters"])
