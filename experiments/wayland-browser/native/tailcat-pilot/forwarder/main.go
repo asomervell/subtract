@@ -3,57 +3,43 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/tailscale/tailcat"
-	"tailscale.com/types/key"
 )
 
 const (
 	workspacePort = 8080
 	dialTimeout   = 15 * time.Second
-	maxKeyBytes   = 4096
 )
 
-type invitation struct {
-	Address   tailcat.Addr    `json:"address"`
-	ClientKey key.NodePrivate `json:"client_key"`
-}
-
-func parseInvitation(line string) (invitation, bool) {
-	var invite invitation
-	encoded, ok := strings.CutPrefix(line, "swp1_")
-	if !ok || len(encoded) > maxKeyBytes {
-		return invite, false
-	}
-	decoded, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
-	if err != nil || json.Unmarshal(decoded, &invite) != nil || invite.ClientKey.IsZero() {
-		return invite, false
-	}
-	info, err := tailcat.ParseAddr(invite.Address)
-	return invite, err == nil && !info.ServerPublic.IsZero() && !info.PresharedKey.IsZero()
-}
-
-// The launcher sends the invite over stdin and holds that pipe open while
+// The launcher sends credentials over stdin and holds that pipe open while
 // the native app runs. No credential goes into argv, the environment, or logs.
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--generate-device" {
+		if err := json.NewEncoder(os.Stdout).Encode(newDevice()); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) != 1 {
+		os.Exit(2)
+	}
 	input := bufio.NewScanner(os.Stdin)
-	input.Buffer(make([]byte, 512), maxKeyBytes+16)
+	input.Buffer(make([]byte, 512), maxActivationBytes+512)
 	if !input.Scan() {
 		fmt.Println("invalid-key")
 		return
 	}
-	invite, ok := parseInvitation(input.Text())
-	if !ok {
-		fmt.Println("invalid-key")
+	activation, privateKey, failure := parseConnection(input.Bytes())
+	if failure != "" {
+		fmt.Println(failure)
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -62,8 +48,8 @@ func main() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		cancel()
 	}()
-	client := tailcat.NewClient(invite.Address)
-	client.Key = invite.ClientKey
+	client := tailcat.NewClient(activation.Address)
+	client.Key = privateKey
 	client.Logf = func(string, ...any) {}
 	defer client.Close()
 	if !healthy(ctx, client) {

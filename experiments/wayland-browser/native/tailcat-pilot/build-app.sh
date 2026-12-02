@@ -15,16 +15,16 @@ fi
 
 scratch=$(mktemp -d "$(dirname -- "$output")/.subtract-tailcat-build.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
-app="$scratch/Subtract Cloud Pilot.app"
+app="$scratch/Subtract Team Pilot.app"
 native_app="$app/Contents/Helpers/Subtract Workspace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 ditto "$source_app" "$native_app"
 cp "$source_app/Contents/Info.plist" "$app/Contents/Info.plist"
 
 plutil -replace CFBundleExecutable -string subtract-cloud "$app/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat "$app/Contents/Info.plist"
-plutil -replace CFBundleName -string 'Subtract Cloud Pilot' "$app/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat.session "$native_app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat.device "$app/Contents/Info.plist"
+plutil -replace CFBundleName -string 'Subtract Team Pilot' "$app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat.device.session "$native_app/Contents/Info.plist"
 xcrun --sdk macosx swiftc -O -target arm64-apple-macos14.0 -parse-as-library \
     "$root/WorkspaceLauncher.swift" "$root/WorkspaceKey.swift" -o "$app/Contents/MacOS/subtract-cloud"
 (

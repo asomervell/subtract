@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Stage the EC2 pilot and issue workspace keys through Systems Manager."""
+"""Stage the EC2 team pilot and enroll Mac devices through Systems Manager."""
 
 import argparse
 import base64
 import io
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -12,12 +13,13 @@ import sys
 import tarfile
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
-FORMAT_INVITE = HERE.parent.parent / "native" / "tailcat-pilot" / "create-invite.py"
-STACK = "subtract-tailcat-pilot"
+FORMAT_ACTIVATION = HERE.parent.parent / "native" / "tailcat-pilot" / "create-activation.py"
+STACK = "subtract-team-pilot"
 HOST_DIR = "/opt/subtract-pilot"
 HOST_FILES = (
     "provision-workspace.sh",
@@ -32,6 +34,29 @@ HOST_FILES = (
 
 def capture(*command, **options):
     return subprocess.check_output(command, **options)
+
+
+def workspace_for_request(output, public_key, port, image):
+    pending = output.with_name(f".{output.name}.request.json")
+    details = {"device": public_key, "port": port, "image": image}
+    if not pending.exists():
+        request = {"workspace": f"member-{uuid.uuid4().hex}", **details}
+        with tempfile.NamedTemporaryFile(mode="w", dir=output.parent) as scratch:
+            json.dump(request, scratch)
+            scratch.flush()
+            try:
+                os.link(scratch.name, pending)
+            except FileExistsError:
+                pass
+    claimed = json.loads(pending.read_text())
+    name = claimed.get("workspace") if isinstance(claimed, dict) else None
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(r"member-[a-f0-9]{32}", name)
+        or any(claimed.get(key) != value for key, value in details.items())
+    ):
+        raise ValueError(f"The enrollment associated with {output} has different settings.")
+    return name
 
 
 class Pilot:
@@ -102,23 +127,17 @@ k3s crictl pull --creds "AWS:$token" {shlex.quote(image)}
         self.run_on_host(script, "Stage Subtract workspace runtime")
         print(image)
 
-    def invite(self, name, port, image, output, tailcat):
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,28}[a-z0-9]|[a-z]", name):
-            raise ValueError("Use a lowercase workspace name of up to 30 characters.")
+    def enroll(self, public_key, port, image, output):
+        if not re.fullmatch(r"nodekey:[a-f0-9]{64}", public_key) or public_key.endswith("0" * 64):
+            raise ValueError("Use the public device code copied from the teammate's Mac app.")
         if not 20000 <= port <= 29999:
             raise ValueError("Use a loopback port from 20000 to 29999.")
         if not re.fullmatch(re.escape(self.registry) + r"@sha256:[a-f0-9]{64}", image):
             raise ValueError("Use the immutable image reference printed by stage.")
-        if output.exists():
-            raise ValueError(f"Invitation already exists at {output}.")
-
-        tailcat_key = output.with_name(f".{output.name}.{name}.{port}.private.json")
-        if not tailcat_key.exists():
-            capture(tailcat, "genkey", "--client", f"--key={tailcat_key}")
-        public_key = json.loads(tailcat_key.read_text())["Public"]["ServerPublic"]
-        if not re.fullmatch(r"nodekey:[a-fA-F0-9]{64}", public_key):
-            raise ValueError("Tailcat did not create a public node key.")
-        with tempfile.TemporaryDirectory(prefix="subtract-invite.") as directory:
+        if output.exists() or output.is_symlink():
+            raise ValueError(f"Activation already exists at {output}.")
+        name = workspace_for_request(output, public_key, port, image)
+        with tempfile.TemporaryDirectory(prefix="subtract-activation.") as directory:
             root = Path(directory)
             decrypt_key = root / "response.pem"
             subprocess.run(
@@ -146,11 +165,10 @@ openssl pkeyutl -encrypt -pubin -inkey "$key" -pkeyopt rsa_padding_mode:oaep \
             address_file = root / "address"
             address_file.write_bytes(address)
             subprocess.run(
-                (sys.executable, str(FORMAT_INVITE), str(address_file), str(tailcat_key), str(output)),
+                (sys.executable, str(FORMAT_ACTIVATION), str(address_file), public_key, name, str(output)),
                 check=True,
             )
-        tailcat_key.unlink()
-        print(f"Workspace {name} is ready. Send {output} privately to its intended recipient.")
+        print(f"Workspace {name} is ready for the enrolled Mac. Send {output} privately to its intended recipient.")
 
 
 def main():
@@ -159,19 +177,18 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     stage = commands.add_parser("stage")
     stage.add_argument("tag", help="Image tag pushed to this pilot stack's private registry")
-    invite = commands.add_parser("invite")
-    invite.add_argument("workspace")
-    invite.add_argument("port", type=int)
-    invite.add_argument("image")
-    invite.add_argument("output", type=Path)
-    invite.add_argument("--tailcat", default="tailcat", help="Path to a local Tailcat 0.8 CLI")
+    enroll = commands.add_parser("enroll")
+    enroll.add_argument("device_code", help="Public device code from the recipient's Mac")
+    enroll.add_argument("port", type=int)
+    enroll.add_argument("image")
+    enroll.add_argument("output", type=Path)
     args = parser.parse_args()
     try:
         pilot = Pilot(args.profile)
         if args.action == "stage":
             pilot.stage(args.tag)
         else:
-            pilot.invite(args.workspace, args.port, args.image, args.output, args.tailcat)
+            pilot.enroll(args.device_code, args.port, args.image, args.output)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 

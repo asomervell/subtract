@@ -3,6 +3,22 @@ import AppKit
 @main
 @MainActor
 final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
+    private struct ForwarderRequest: Encodable {
+        let activation: String
+        let devicePrivateKey: String
+
+        enum CodingKeys: String, CodingKey {
+            case activation
+            case devicePrivateKey = "device_private_key"
+        }
+    }
+
+    private enum DeviceError: Error {
+        case generationFailed
+    }
+
+    private let forwarderURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/workspace-forwarder")
+    private var device: WorkspaceDevice?
     private var forwarder: Process?
     private var keepAlive: FileHandle?
     private var workspace: Process?
@@ -19,20 +35,36 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
-        if CommandLine.arguments.dropFirst().elementsEqual(["--invite-from-stdin"]) {
-            let data = try? FileHandle.standardInput.read(upToCount: 4103)
-            let key = data.flatMap { String(data: $0, encoding: .utf8) }?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if Self.isKey(key) {
-                connect(key, remember: true)
+        do {
+            device = try WorkspaceKey.device(create: generateDevice)
+            if !NSEvent.modifierFlags.contains(.option),
+               let activation = try WorkspaceKey.loadActivation(), Self.isActivation(activation) {
+                connect(activation, remember: false)
             } else {
-                showKeyPrompt(detail: "Enter the full workspace key.")
+                showActivationPrompt()
             }
-        } else if !NSEvent.modifierFlags.contains(.option), let key = WorkspaceKey.load(), Self.isKey(key) {
-            connect(key, remember: false)
-        } else {
-            showKeyPrompt()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Subtract couldn’t load your device key"
+            alert.informativeText = "Unlock your login Keychain, then reopen Subtract."
+            alert.addButton(withTitle: "Quit")
+            alert.runModal()
+            NSApp.terminate(nil)
         }
+    }
+
+    private func generateDevice() throws -> WorkspaceDevice {
+        let process = Process()
+        let output = Pipe()
+        process.executableURL = forwarderURL
+        process.arguments = ["--generate-device"]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw DeviceError.generationFailed }
+        return try JSONDecoder().decode(WorkspaceDevice.self, from: data)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -63,44 +95,73 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
         return menu
     }
 
-    private func showKeyPrompt(detail: String = "") {
-        var message = detail
+    private func showActivationPrompt(detail: String? = nil) {
+        guard let device else { return }
+        var message = detail ?? "Send your device code to your workspace admin to get an activation code."
+        var activation = ""
         while true {
             let alert = NSAlert()
-            let field = NSSecureTextField(frame: CGRect(x: 0, y: 0, width: 325, height: 24))
-            field.setAccessibilityLabel("Workspace key")
-            alert.messageText = "Enter workspace key"
+            let field = NSSecureTextField()
+            field.stringValue = activation
+            field.widthAnchor.constraint(equalToConstant: 325).isActive = true
+            field.setAccessibilityLabel("Activation code")
+            let content = NSStackView(views: [NSTextField(labelWithString: "Activation code"), field])
+            content.orientation = .vertical
+            content.alignment = .leading
+            content.spacing = 4
+            content.setFrameSize(content.fittingSize)
+            alert.messageText = "Connect to your workspace"
             alert.informativeText = message
-            alert.accessoryView = field
+            alert.accessoryView = content
             alert.addButton(withTitle: "Connect")
+            alert.addButton(withTitle: "Copy Device Code")
             alert.addButton(withTitle: "Quit")
             alert.window.initialFirstResponder = field
-            guard alert.runModal() == .alertFirstButtonReturn else { NSApp.terminate(nil); return }
-            let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if Self.isKey(key) {
-                connect(key, remember: true)
+            let response = alert.runModal()
+            activation = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch response {
+            case .alertFirstButtonReturn:
+                if Self.isActivation(activation) {
+                    connect(activation, remember: true)
+                    return
+                }
+                message = "Enter the activation code from your workspace admin."
+            case .alertSecondButtonReturn:
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                if pasteboard.setString(device.publicKey, forType: .string) {
+                    message = "Device code copied. Send it to your workspace admin."
+                } else {
+                    message = "Subtract couldn’t copy your device code."
+                }
+            default:
+                NSApp.terminate(nil)
                 return
             }
-            message = "Enter the full workspace key."
         }
     }
 
-    private func connect(_ key: String, remember: Bool) {
+    private func connect(_ activation: String, remember: Bool) {
+        guard let device else { return }
         let child = Process()
         let input = Pipe()
         let output = Pipe()
-        child.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/workspace-forwarder")
+        child.executableURL = forwarderURL
         child.standardInput = input
         child.standardOutput = output
         child.standardError = FileHandle.nullDevice
         do {
+            var payload = try JSONEncoder().encode(
+                ForwarderRequest(activation: activation, devicePrivateKey: device.privateKey)
+            )
+            payload.append(10)
             try child.run()
             forwarder = child
             keepAlive = input.fileHandleForWriting
-            try keepAlive?.write(contentsOf: Data((key + "\n").utf8))
+            try keepAlive?.write(contentsOf: payload)
         } catch {
             stopForwarder()
-            DispatchQueue.main.async { self.showKeyPrompt(detail: "Subtract couldn’t start the connection.") }
+            DispatchQueue.main.async { self.showActivationPrompt(detail: "Subtract couldn’t start the connection.") }
             return
         }
 
@@ -112,14 +173,14 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
                 guard self.forwarder === child else { return }
                 self.progress?.close()
                 self.progress = nil
-                self.finishConnection(response, key: key, remember: remember)
+                self.finishConnection(response, activation: activation, remember: remember)
             }
         }
     }
 
-    private static func isKey(_ key: String) -> Bool {
-        guard key.hasPrefix("swp1_"), (6...4101).contains(key.utf8.count) else { return false }
-        return key.utf8.dropFirst(5).allSatisfy {
+    private static func isActivation(_ activation: String) -> Bool {
+        guard activation.hasPrefix("swp2_"), (6...4101).contains(activation.utf8.count) else { return false }
+        return activation.utf8.dropFirst(5).allSatisfy {
             (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
         }
     }
@@ -134,17 +195,25 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
         return ""
     }
 
-    private func finishConnection(_ response: String, key: String, remember: Bool) {
+    private func finishConnection(_ response: String, activation: String, remember: Bool) {
         guard let port = UInt16(response), port > 0 else {
             stopForwarder()
-            let detail = response == "invalid-key" ? "This workspace key is invalid." : "Subtract couldn’t reach your workspace."
-            showKeyPrompt(detail: detail)
+            let detail: String
+            switch response {
+            case "invalid-key":
+                detail = "This activation code is invalid."
+            case "wrong-device":
+                detail = "This activation code belongs to a different device. Send your device code to your workspace admin."
+            default:
+                detail = "Subtract couldn’t reach your workspace."
+            }
+            showActivationPrompt(detail: detail)
             return
         }
-        if remember && !WorkspaceKey.save(key) {
+        if remember && !WorkspaceKey.saveActivation(activation) {
             let alert = NSAlert()
-            alert.messageText = "Workspace key wasn’t saved"
-            alert.informativeText = "You can connect now and enter your key again next time."
+            alert.messageText = "Activation couldn’t be saved"
+            alert.informativeText = "Enter your activation code again the next time you open Subtract."
             alert.addButton(withTitle: "Continue")
             alert.runModal()
         }
@@ -163,7 +232,7 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
             NSApp.setActivationPolicy(.accessory)
         } catch {
             stopForwarder()
-            showKeyPrompt(detail: "Subtract couldn’t open the workspace app.")
+            showActivationPrompt(detail: "Subtract couldn’t open the workspace app.")
         }
     }
 
@@ -191,7 +260,7 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
         stopForwarder()
         progress?.close()
         progress = nil
-        showKeyPrompt()
+        showActivationPrompt()
     }
 
     private func stopForwarder() {
