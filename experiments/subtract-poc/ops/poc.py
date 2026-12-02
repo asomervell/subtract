@@ -211,7 +211,46 @@ test "$denied" = '{"Allow":false}'
     apply_settings(project, {"enable_relay_endpoint": True})
 
 
-def open_dashboard(project, digest, configuration, *, notarized_mac):
+def dashboard_settings(project, digest, config, *, personal_pilot):
+    image = image_ref(project, "dashboard", digest)
+    email = r"[^,\s@]+@[^,\s@]+"
+    required = {
+        "GOOGLE_CLIENT_ID": r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com",
+        "GOOGLE_CLIENT_SECRET": r"[A-Za-z0-9_-]{10,256}",
+        "SUBTRACT_BETA_EMAILS": email,
+    }
+    if not personal_pilot:
+        required = {**required, "SUBTRACT_BETA_EMAILS": rf"{email}(?:,\s*{email})*",
+                    "STRIPE_TEST_SECRET_KEY": r"sk_test_[A-Za-z0-9_]{16,256}",
+                    "STRIPE_TEST_WEBHOOK_SECRET": r"whsec_[A-Za-z0-9_]{16,256}",
+                    "STRIPE_TEST_PRICE_ID": r"price_[A-Za-z0-9_]{8,100}"}
+    if not isinstance(config, dict) or set(config) != required.keys():
+        raise ValueError("Dashboard configuration must contain exactly the documented fields.")
+    for key, pattern in required.items():
+        if not isinstance(config[key], str) or not re.fullmatch(pattern, config[key]):
+            raise ValueError(f"Invalid dashboard setting {key}.")
+    secrets = {"APP_KEY": "app-key", "DATABASE_URL": "dashboard-database-url"}
+    for key in ("GOOGLE_CLIENT_SECRET", "SUBTRACT_BETA_EMAILS",
+                "STRIPE_TEST_SECRET_KEY", "STRIPE_TEST_WEBHOOK_SECRET"):
+        if key in config:
+            name = key.lower().replace("_", "-")
+            project.put_parameter(runtime_name(name), config[key], overwrite=True)
+            secrets[key] = name
+    arns = {key: f"arn:aws:ssm:{REGION}:{project.account}:parameter{runtime_name(name)}"
+            for key, name in secrets.items()}
+    environment = {key: value for key, value in config.items() if key not in secrets}
+    if not personal_pilot:
+        environment["MAC_DOWNLOAD_FILE"] = "/opt/subtract-download/Subtract-Team-Pilot.zip"
+    return {
+        "enable_relay_endpoint": True,
+        "enable_public_endpoints": True,
+        "dashboard_image": image,
+        "dashboard_environment": environment,
+        "dashboard_secret_parameters": arns,
+    }
+
+
+def open_dashboard(project, digest, configuration, *, personal_pilot):
     settings = project.outputs()
     verify_relay_dns(settings)
     execute(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
@@ -220,35 +259,7 @@ def open_dashboard(project, digest, configuration, *, notarized_mac):
         if os.fstat(file.fileno()).st_mode & 0o077:
             raise ValueError("Use a dashboard configuration file readable only by its owner.")
         config = json.load(file)
-    required = {
-        "GOOGLE_CLIENT_ID": r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com",
-        "GOOGLE_CLIENT_SECRET": r"[A-Za-z0-9_-]{10,256}",
-        "SUBTRACT_BETA_EMAILS": r"[^,\s@]+@[^,\s@]+(?:,\s*[^,\s@]+@[^,\s@]+)*",
-        "STRIPE_TEST_SECRET_KEY": r"sk_test_[A-Za-z0-9_]{16,256}",
-        "STRIPE_TEST_WEBHOOK_SECRET": r"whsec_[A-Za-z0-9_]{16,256}",
-        "STRIPE_TEST_PRICE_ID": r"price_[A-Za-z0-9_]{8,100}",
-    }
-    if not isinstance(config, dict) or set(config) != required.keys():
-        raise ValueError("Dashboard configuration must contain exactly the documented fields.")
-    for key, pattern in required.items():
-        if not isinstance(config[key], str) or not re.fullmatch(pattern, config[key]):
-            raise ValueError(f"Invalid dashboard setting {key}.")
-    if not notarized_mac:
-        raise ValueError("Supply a dashboard image built with the verified notarized Mac app.")
-    secrets = {"APP_KEY": "app-key", "DATABASE_URL": "dashboard-database-url"}
-    for key in ("GOOGLE_CLIENT_SECRET", "STRIPE_TEST_SECRET_KEY", "STRIPE_TEST_WEBHOOK_SECRET"):
-        name = key.lower().replace("_", "-")
-        project.put_parameter(runtime_name(name), config.pop(key), overwrite=True)
-        secrets[key] = name
-    arns = {key: f"arn:aws:ssm:{REGION}:{project.account}:parameter{runtime_name(name)}"
-            for key, name in secrets.items()}
-    apply_settings(project, {
-        "enable_relay_endpoint": True,
-        "enable_public_endpoints": True,
-        "dashboard_image": image_ref(project, "dashboard", digest),
-        "dashboard_environment": {**config, "MAC_DOWNLOAD_FILE": "/opt/subtract-download/Subtract-Team-Pilot.zip"},
-        "dashboard_secret_parameters": arns,
-    })
+    apply_settings(project, dashboard_settings(project, digest, config, personal_pilot=personal_pilot))
 
 
 def cost_report(project, start, end):
@@ -285,8 +296,11 @@ def main():
     dashboard = sub.add_parser("open-dashboard")
     dashboard.add_argument("digest")
     dashboard.add_argument("configuration")
-    dashboard.add_argument("--notarized-mac", action="store_true", required=True,
-                           help="Confirm the dashboard image embeds the verified notarized Mac archive.")
+    audience = dashboard.add_mutually_exclusive_group(required=True)
+    audience.add_argument("--notarized-mac", action="store_true",
+                          help="Confirm the team dashboard image embeds the verified notarized Mac archive.")
+    audience.add_argument("--personal-pilot", action="store_true",
+                          help="Allow one Google tester to provision Computers without checkout or Mac downloads.")
     costs = sub.add_parser("cost-report")
     costs.add_argument("start")
     costs.add_argument("end")
@@ -305,7 +319,7 @@ def main():
             "install-relay": (install_relay, (getattr(options, "digest", None),)),
             "open-relay": (open_relay, ()),
             "open-dashboard": (lambda digest, config: open_dashboard(
-                project, digest, config, notarized_mac=options.notarized_mac),
+                project, digest, config, personal_pilot=options.personal_pilot),
                 (getattr(options, "digest", None), getattr(options, "configuration", None))),
             "cost-report": (cost_report, (getattr(options, "start", None), getattr(options, "end", None))),
             "poc-down": (poc_down, ()),

@@ -55,6 +55,8 @@ Build the signed Mac distribution with [macos/build.sh](macos/build.sh). The scr
 
 Create a private JSON file (mode 0600) with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SUBTRACT_BETA_EMAILS` (comma separated), `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, and `STRIPE_TEST_PRICE_ID`. Configure Google's redirect URI as `https://poc.subtractos.com/auth/google/callback` and the Stripe test webhook endpoint as `https://poc.subtractos.com/stripe/webhook`. Use the subscription lifecycle and completed-checkout events listed in [the dashboard webhook handler](dashboard/src/billing.rs). Then run `python3 "$ops" open-dashboard "$dashboard_digest" "$private_configuration" --notarized-mac`. The operator moves secrets to SSM SecureString parameters. OpenTofu receives their ARNs.
 
+For a one-person pilot, add the Google account under **Test users** in Google Auth Platform. Supply the same three Google and invite fields with a single email in `SUBTRACT_BETA_EMAILS`. Run `open-dashboard` with `--personal-pilot` to enable sign-in and Computer provisioning. Checkout and Mac downloads are available with the team deployment.
+
 ## Acceptance
 
 Use two allowlisted accounts. Each signs in and starts a Small Computer. Check that the other account cannot access its Computer, device grant, disk, or workspace endpoints. Pair both Macs, confirm that copying a grant to the other Mac is rejected, and verify that revoking an active device disconnects it. Resize one Computer, verify that its files persist, and confirm that Docker operates within the guest.
