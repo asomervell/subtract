@@ -47,6 +47,8 @@ const FRAME_CREDIT_HEADER: &str = "x-subtract-frame-credit";
 
 #[derive(Debug)]
 pub(crate) enum Event {
+    #[cfg(all(target_os = "macos", feature = "macos-pilot"))]
+    PilotConnected(std::num::NonZeroU16),
     Update {
         update: Update,
         timing: Option<UpdateTiming>,

@@ -20,8 +20,9 @@ experiments/wayland-browser/native/tailcat-pilot/build-app.sh \
 ditto -c -k --keepParent '/tmp/Subtract Team Pilot.app' /tmp/Subtract-Team-Pilot.zip
 ```
 
-The zip is ad-hoc signed for private pilot installation. It contains both the
-Tailcat forwarder and the native app. The Mac generates its device key at first
+The zip is ad-hoc signed for private pilot installation. The launcher and the
+native renderer share one app and Dock icon, with a headless Tailcat process.
+The Mac generates its device key at first
 launch. The forwarder checks the activation against that key, binds a free
 local loopback port, and terminates when the native app quits.
 

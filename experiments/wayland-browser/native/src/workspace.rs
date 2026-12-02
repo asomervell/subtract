@@ -474,6 +474,8 @@ impl ApplicationHandler<Event> for Workspace {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         match event {
+            #[cfg(all(target_os = "macos", feature = "macos-pilot"))]
+            Event::PilotConnected(_) => {}
             Event::Update {
                 update,
                 timing,

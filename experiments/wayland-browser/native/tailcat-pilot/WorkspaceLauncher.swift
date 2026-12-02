@@ -2,7 +2,7 @@ import AppKit
 
 @main
 @MainActor
-final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
+final class WorkspaceLauncher: NSObject {
     private struct ForwarderRequest: Encodable {
         let activation: String
         let devicePrivateKey: String
@@ -21,8 +21,8 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
     private var device: WorkspaceDevice?
     private var forwarder: Process?
     private var keepAlive: FileHandle?
-    private var workspace: Process?
     private var progress: NSPanel?
+    private static var launcher: WorkspaceLauncher?
 
     #if SUBTRACT_POC_CLIENT
     private static let activationInstructions = "Copy your device code into the Subtract dashboard."
@@ -33,16 +33,19 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
     #endif
 
     static func main() {
-        let app = NSApplication.shared
         let launcher = WorkspaceLauncher()
-        app.delegate = launcher
-        app.mainMenu = menu()
-        app.setActivationPolicy(.regular)
-        withExtendedLifetime(launcher) { app.run() }
+        Self.launcher = launcher
+        let status = subtract_workspace_run {
+            // Let winit finish launching AppKit before presenting a modal pairing dialog.
+            DispatchQueue.main.async { WorkspaceLauncher.launcher?.beginPairing() }
+        }
+        launcher.stopForwarder()
+        Self.launcher = nil
+        if status != 0 { exit(status) }
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.activate()
+    private func beginPairing() {
+        installEditMenu()
         do {
             device = try WorkspaceKey.device(create: generateDevice)
             if !NSEvent.modifierFlags.contains(.option),
@@ -75,32 +78,13 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
         return try JSONDecoder().decode(WorkspaceDevice.self, from: data)
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let workspace, workspace.isRunning {
-            NSRunningApplication(processIdentifier: workspace.processIdentifier)?.activate()
-            return false
-        }
-        return true
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        if let workspace, workspace.isRunning { workspace.terminate() }
-        stopForwarder()
-    }
-
-    private static func menu() -> NSMenu {
-        let menu = NSMenu()
-        let app = NSMenu(title: "Subtract")
-        app.addItem(withTitle: "Quit Subtract", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    private func installEditMenu() {
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        for submenu in [app, edit] {
-            let item = NSMenuItem()
-            item.submenu = submenu
-            menu.addItem(item)
-        }
-        return menu
+        let item = NSMenuItem()
+        item.submenu = edit
+        NSApp.mainMenu?.addItem(item)
     }
 
     private func showActivationPrompt(detail: String? = nil) {
@@ -227,22 +211,7 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
             alert.runModal()
         }
 
-        let app = Process()
-        app.executableURL = Bundle.main.bundleURL.appendingPathComponent(
-            "Contents/Helpers/Subtract Workspace.app/Contents/MacOS/subtract-workspace"
-        )
-        app.arguments = ["--endpoint", "http://127.0.0.1:\(port)"]
-        app.terminationHandler = { _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
-        }
-        do {
-            try app.run()
-            workspace = app
-            NSApp.setActivationPolicy(.accessory)
-        } catch {
-            stopForwarder()
-            showActivationPrompt(detail: "Subtract couldn’t open the workspace app.")
-        }
+        subtract_workspace_connected(port)
     }
 
     private func showProgress() {

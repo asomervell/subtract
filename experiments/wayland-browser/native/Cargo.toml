@@ -5,6 +5,9 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+[features]
+macos-pilot = []
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"

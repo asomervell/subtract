@@ -20,11 +20,11 @@ source="$root/experiments/wayland-browser/native"
 scratch=$(mktemp -d "$destination/.subtract-mac.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 app="$scratch/Subtract Team Pilot.app"
-native="$app/Contents/Helpers/Subtract Workspace.app"
+library="$app/Contents/Frameworks/libsubtract_workspace.dylib"
 
 "$source/build-app.sh"
 SUBTRACT_POC_CLIENT=1 "$source/tailcat-pilot/build-app.sh" "$source/target/Subtract Workspace.app" "$app"
-codesign --force --timestamp --options runtime --sign "$identity" "$native"
+codesign --force --timestamp --options runtime --sign "$identity" "$library"
 codesign --force --timestamp --options runtime --sign "$identity" "$app/Contents/MacOS/workspace-forwarder"
 codesign --force --timestamp --options runtime --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"
