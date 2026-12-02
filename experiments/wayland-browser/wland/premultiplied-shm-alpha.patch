@@ -1,0 +1,42 @@
+--- a/present.mjs
++++ b/present.mjs
+@@ -3 +3,4 @@
+-const GL_FS = "precision highp float;varying vec2 v_uv;uniform sampler2D u_tex;uniform vec2 u_fmt;" + "void main(){vec4 c=texture2D(u_tex,v_uv);if(u_fmt.x>0.5)c=c.bgra;if(u_fmt.y>0.5)c.a=1.0;gl_FragColor=c;}";
++// Raw Wayland SHM and copy frames are premultiplied; this canvas and decoded images use straight alpha.
++const GL_FS = "precision highp float;varying vec2 v_uv;uniform sampler2D u_tex;uniform vec3 u_fmt;" +
++	"void main(){vec4 c=texture2D(u_tex,v_uv);if(u_fmt.x>0.5)c=c.bgra;if(u_fmt.y>0.5)c.a=1.0;" +
++	"else if(u_fmt.z>0.5&&c.a>0.0&&c.a<1.0)c.rgb=min(c.rgb/c.a,vec3(1.0));gl_FragColor=c;}";
+@@ -63,0 +67,18 @@
++function hasPartialAlpha(pixels) {
++	for (let i = 3; i < pixels.length; i += 4) {
++		if (pixels[i] > 0 && pixels[i] < 255) return true;
++	}
++	return false;
++}
++
++function unpremultiply(pixels) {
++	for (let i = 0; i < pixels.length; i += 4) {
++		const alpha = pixels[i + 3];
++		if (alpha === 0 || alpha === 255) continue;
++		const scale = 255 / alpha;
++		pixels[i] *= scale;
++		pixels[i + 1] *= scale;
++		pixels[i + 2] *= scale;
++	}
++}
++
+@@ -79 +100,8 @@
+-					view = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset + off, n);
++					const source = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset + off, n);
++					view = source;
++					if (hasPartialAlpha(source)) {
++						if (tmp.length < n) tmp = new Uint8ClampedArray(n);
++						view = tmp.subarray(0, n);
++						view.set(source);
++						unpremultiply(view);
++					}
+@@ -83,0 +112 @@
++					if (format !== "bgrx") unpremultiply(view);
+@@ -182 +211 @@
+-		gl.uniform2f(uFmt, texBgr ? 1 : 0, opaque ? 1 : 0);
++		gl.uniform3f(uFmt, texBgr ? 1 : 0, opaque ? 1 : 0, texImage ? 0 : 1);

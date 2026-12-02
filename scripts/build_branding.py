@@ -132,15 +132,15 @@ def svg_dash_solid(color_hex: str) -> str:
     )
 
 
-def svg_distributor_emblem(dark: bool = True) -> str:
-    """64x64 Subtract OS distributor emblem: architectural stone/paper squircle + solid dash."""
+def svg_distributor_emblem(dark: bool = True, *, size: int = 64) -> str:
+    """Subtract OS distributor emblem with a configurable rasterization size."""
     if dark:
         bg, rim, fg = "#141413", "#3A3936", "#F6F5F0"
     else:
         bg, rim, fg = "#F7F6F2", "#D6D4CC", "#181817"
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">\n'
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="{size}" height="{size}">\n'
         f'  <rect x="5" y="5" width="54" height="54" rx="15" fill="{bg}" stroke="{rim}" stroke-width="1.5"/>\n'
         f'  <rect x="16" y="28.9" width="32" height="6.2" rx="2.0" fill="{fg}"/>\n'
         "</svg>\n"

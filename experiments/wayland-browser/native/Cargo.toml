@@ -1,0 +1,61 @@
+[package]
+name = "subtract-workspace"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+macos-pilot = []
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+futures-util = { version = "0.3", features = ["sink"] }
+png = "0.18"
+pollster = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtract-scene = { path = "../scene" }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "macros"] }
+tokio-tungstenite = "0.29"
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5.3"
+objc2-app-kit = { version = "0.2.2", features = [
+    "NSAccessibilityConstants",
+    "NSAccessibilityProtocols",
+    "NSAlert",
+    "NSApplication",
+    "NSButton",
+    "NSCell",
+    "NSColor",
+    "NSControl",
+    "NSGraphics",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSPasteboard",
+    "NSPopUpButton",
+    "NSResponder",
+    "NSSavePanel",
+    "NSScreen",
+    "NSScrollView",
+    "NSScroller",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.2.2", features = ["NSArray", "NSNotification", "NSObject", "NSString", "NSThread", "NSURL"] }
+objc2-quartz-core = { version = "0.2.2", features = ["CALayer"] }
+tempfile = "3"
+wgpu = { version = "30", default-features = false, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "30", default-features = false, features = ["vulkan"] }
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "wayland-csd-adwaita"] }

@@ -1,7 +1,62 @@
 # Evidence and existing code
 
-Tests below were recorded November 29, 2026. The JSON files are the checked-in
-record. This handoff reviews them; it does not rerun cloud experiments.
+## December 1, 2026 client measurements
+
+Both comparisons used the same Apple M5 Max, Chrome 156, and an ARM64 Linux
+container over loopback. Timing started at the user's input event and ended
+at the first browser frame with the matching changed pixels. It excludes
+physical display scanout. The cloud GPU baseline below measured delivered
+frames per second, so a latency comparison with GPU video still needs a
+matched input-to-display test.
+
+### Grok Bot in the browser
+
+The same official Grok Bot welcome screen ran through Wland and through the
+Smithay browser client using full PNGs. The test measured changes to the
+Sign-in button on hover and the Terms context menu at 1×. Wland included
+app shadow pixels in a 1072×762 buffer, and Smithay used the 1040×760 app crop.
+Thirty samples per action and path alternated between the two configurations.
+A second 20-sample pass recorded the median WebSocket message payload bytes
+from input to the response, including incidental session traffic.
+
+| Action | Wland p50 / p95 | Smithay PNG p50 / p95 | Wland / Smithay payload |
+| --- | ---: | ---: | ---: |
+| Sign-in hover | 33.3 / 50.0 ms | 49.7 / 51.2 ms | 19.4 / 137.5 KB |
+| Terms menu | 42.2 / 43.4 ms | 41.2 / 42.7 ms | 19.9 / 86.0 KB |
+
+Hover timing repeated in the second pass. Menu timing still varied, with
+Smithay at 25.1 / 56.5 ms and Wland at 42.5 / 43.3 ms. The result supports a
+bandwidth advantage over the full-PNG browser path. The native Mac client's
+binary tile updates are a separate transport. A direct Personal M5 Tailnet
+ICMP run of 60 samples measured 19.3 ms median and 99.0 ms p95 RTT. This
+measures the network only.
+
+### Editor drawing commands
+
+The same file-backed Editor, document and input sequence used full PNGs or
+drawing commands. Both Linux runs produced both representations. Chrome used
+a 760×480 logical window at device pixel ratio 2. The PNG backing was
+760×480 and the command canvas was 1520×960. Timing used compositor screenshots,
+with 40 measured samples per action and path on loopback and 32 under pacing.
+The controlled relay added 40 ms RTT and paced downstream data at 5 Mbps.
+The blocks used an ABBA order in each run.
+
+| Network and action | Full PNG p50 / p95 | Commands p50 / p95 |
+| --- | ---: | ---: |
+| Loopback typing | 13.3 / 25.4 ms | 13.5 / 22.5 ms |
+| Loopback scrolling | 35.4 / 50.4 ms | 35.4 / 50.5 ms |
+| Paced link typing | 112.9 / 132.9 ms | 60.5 / 70.9 ms |
+| Paced link scrolling | 127.6 / 143.0 ms | 59.9 / 77.5 ms |
+
+Median Editor payload fell from 35.4 KB to 2.7 KB for both actions. The
+reduction did little for typical local response and helped on the controlled
+link. Those gains apply to an app that emits drawing commands. Grok Bot
+continues to send pixel updates. The Mac and browser can move local windows
+and update their docks independently of remote application paints.
+
+## November 29, 2026 cloud baseline
+
+The checked-in JSON files record the earlier cloud tests.
 
 ## Complete desktop comparison
 

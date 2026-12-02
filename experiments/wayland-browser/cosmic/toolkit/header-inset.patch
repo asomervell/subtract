@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MPL-2.0
+# Base source: pop-os/libcosmic be7937d5c2495d002311709d0e68c3f8f845265a
+--- a/src/widget/header_bar.rs
++++ b/src/widget/header_bar.rs
+@@ -7,7 +7,15 @@
+ use derive_setters::Setters;
+ use iced_core::widget::tree;
+ use iced_core::{Length, Size, Vector, Widget, layout, text};
+-use std::borrow::Cow;
++use std::{borrow::Cow, sync::LazyLock};
++
++static HOST_CONTROL_INSET: LazyLock<u16> = LazyLock::new(|| {
++    std::env::var("SUBTRACT_HEADER_INSET")
++        .ok()
++        .and_then(|value| value.parse().ok())
++        .filter(|width| (1..=120).contains(width))
++        .unwrap_or(0)
++});
+
+ #[must_use]
+ pub fn header_bar<'a, Message>() -> HeaderBar<'a, Message> {
+@@ -374,10 +382,13 @@
+         let center = std::mem::take(&mut self.center);
+         let mut end = std::mem::take(&mut self.end);
+
+-        // Also packs the window controls at the very end.
+-        end.push(self.window_controls(space_xxs));
+-
+-        let padding = if is_ssd {
++        let host_control_inset = *HOST_CONTROL_INSET;
++        let window_controls = self.window_controls(space_xxs);
++        if host_control_inset == 0 {
++            end.push(window_controls);
++        }
++
++        let mut padding = if is_ssd {
+             [2, 8, 2, 8]
+         } else {
+             match (
+@@ -390,6 +401,10 @@
+                 (_, false) => [7, 7, 8, 7],
+             }
+         };
++
++        // Reserve space in the actual toolkit layout while keeping the starting
++        // widgets and their menu anchors in this same header bar.
++        padding[3] += host_control_inset;
+
+         let start = widget::row::with_children(start)
+             .spacing(space_xxxs)
+--- a/src/app/cosmic.rs
++++ b/src/app/cosmic.rs
+@@ -116,8 +116,10 @@
+     pub fn init(
+         (mut core, flags): (Core, T::Flags),
+     ) -> (Self, iced::Task<crate::Action<T::Message>>) {
++        let host_glass = std::env::var_os("SUBTRACT_HOST_GLASS").is_some_and(|value| value == "1");
+         #[cfg(all(feature = "dbus-config", target_os = "linux"))]
+-        {
++        if !host_glass {
++            // The seamless profiles use the toolkit's local config watcher.
+             use iced_futures::futures::executor::block_on;
+             core.settings_daemon = block_on(cosmic_config::dbus::settings_daemon_proxy()).ok();
+         }
+@@ -125,7 +127,8 @@
+
+         let (model, command) = T::init(core, flags);
+         let existing_theme = THEME.lock().unwrap();
+-        let blur = existing_theme.transparent;
++        // The remote shell composites the frosted app background locally.
++        let blur = existing_theme.transparent || host_glass;
+         drop(existing_theme);
+
+         let mut cmds = vec![
+@@ -1291,13 +1294,15 @@
+                         new_theme.transparent = new_blur;
+                     }
+                     core.system_theme = new_theme.clone();
++                    // Apps such as Terminal cache their content palette.
++                    let theme_update = self.app.system_theme_update(&[], new_theme.cosmic());
+                     let core = self.app.core();
+                     {
+                         let mut cosmic_theme = THEME.lock().unwrap();
+
+                         // Only apply update if the theme is set to load a system theme
+                         if let ThemeType::System { .. } = cosmic_theme.theme_type {
+-                            let mut cmds = Vec::with_capacity(1);
++                            let mut cmds = vec![theme_update];
+                             #[cfg(wayland_platform)]
+                             {
+                                 let blur = if cosmic_theme.transparent {
+@@ -1327,6 +1332,7 @@
+                             return Task::batch(cmds);
+                         }
+                     }
++                    return theme_update;
+                 }
+             }
+             #[cfg(xdg_portal)]

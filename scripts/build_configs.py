@@ -235,9 +235,11 @@ def ron_container(
     )
 
 
-def ron_alpha_map(indent: str = "") -> str:
+def ron_alpha_map(window_alpha: str, indent: str = "") -> str:
     i = indent
     i2 = indent + "    "
+    # COSMIC Terminal draws its pane from the alpha map for our High2 preset.
+    window_opacity = int(window_alpha, 16) / 255
     return (
         f"(\n"
         f"{i2}extremely_low: 0.9,\n"
@@ -249,7 +251,7 @@ def ron_alpha_map(indent: str = "") -> str:
         f"{i2}medium: 0.76154,\n"
         f"{i2}medium_2: 0.73846,\n"
         f"{i2}high: 0.71538,\n"
-        f"{i2}high_2: 0.69231,\n"
+        f"{i2}high_2: {window_opacity:.5f},\n"
         f"{i2}very_high: 0.66023,\n"
         f"{i2}very_high_2: 0.64615,\n"
         f"{i2}extremely_high: 0.62308,\n"
@@ -469,7 +471,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "frosted_panel": "true" if frosted["panel"] else "false",
         "frosted_applets": "true" if frosted["applets"] else "false",
         "frosted_maximized_apps": "true" if frosted["maximized_apps"] else "false",
-        "alpha_map": ron_alpha_map(),
+        "alpha_map": ron_alpha_map(t_bg_a),
         "shade": f'"{shade}"',
         "accent_text": "None",
         "control_tint": "None",
@@ -505,7 +507,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             disabled_alpha="5C",
         ),
         "transparent_primary": ron_container(
-            with_alpha(pri, "CC"),
+            with_alpha(pri, t_bg_a),
             with_alpha(pri_comp, "D6"),
             with_alpha(pri_hover, "DE"),
             with_alpha(pri_pressed, "E6"),
@@ -517,7 +519,7 @@ def build_theme_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
             is_dark,
         ),
         "transparent_secondary": ron_container(
-            with_alpha(sec, "DE"),
+            with_alpha(sec, t_bg_a),
             with_alpha(sec_comp, "E6"),
             with_alpha(sec_hover, "EC"),
             with_alpha(sec_pressed, "F2"),
@@ -668,7 +670,7 @@ def build_builder_dict(cfg: dict[str, Any], is_dark: bool) -> dict[str, str]:
         "frosted_panel": "true" if frosted["panel"] else "false",
         "frosted_applets": "true" if frosted["applets"] else "false",
         "frosted_maximized_apps": "true" if frosted["maximized_apps"] else "false",
-        "alpha_map": ron_alpha_map(),
+        "alpha_map": ron_alpha_map(frosted["transparent_bg_alpha"]),
         "icon_theme": f'"{icon_theme}"',
         "cursor_theme": (
             f'Some("{cfg["cursors"][mode_key]}")'

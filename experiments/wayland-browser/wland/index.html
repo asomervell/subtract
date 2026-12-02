@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" data-theme="paper" data-layout="floating">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#fcfcfa">
+    <title>Subtract Workspace</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/desktop.css">
+    <link rel="stylesheet" href="/shell.css">
+  </head>
+  <body>
+    <header class="workspace-bar">
+      <h1>Subtract<span class="workspace-name"> Workspace</span></h1>
+      <div class="workspace-controls">
+        <button id="open-overview" class="shell-button" type="button" aria-haspopup="dialog" aria-controls="window-overview" aria-keyshortcuts="Alt+O" disabled>Overview</button>
+        <select class="shell-button" id="workspace-theme" aria-label="Appearance">
+          <option value="paper">Paper</option>
+          <option value="stone">Stone</option>
+        </select>
+        <span id="connection-status" data-session-state="connecting" role="status">Connecting</span>
+      </div>
+    </header>
+    <main id="desktop" aria-label="Workspace windows"></main>
+    <nav id="window-switcher" aria-label="Windows" hidden></nav>
+    <dialog id="window-overview" aria-labelledby="overview-title">
+      <header class="overview-bar">
+        <h2 id="overview-title">Windows</h2>
+        <div class="overview-controls">
+          <div id="layout-controls" class="layout-picker" role="group" aria-label="Window layout">
+            <button class="shell-button" data-layout-choice="floating" type="button" aria-pressed="true">Float</button>
+            <button class="shell-button" data-layout-choice="tiled" type="button" aria-pressed="false">Tile</button>
+          </div>
+          <button id="close-overview" class="shell-button" type="button" autofocus>Close</button>
+        </div>
+      </header>
+      <p id="overview-empty" hidden>No open windows</p>
+      <div id="overview-windows" class="overview-grid"></div>
+    </dialog>
+    <script type="module" src="/shell.js"></script>
+  </body>
+</html>

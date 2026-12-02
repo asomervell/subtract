@@ -1,0 +1,180 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Single ARM64 EC2 host for the Subtract Tailcat pilot.
+
+Parameters:
+  UbuntuAMI:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+
+  Internet:
+    Type: AWS::EC2::InternetGateway
+
+  InternetAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Network
+      InternetGatewayId: !Ref Internet
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.77.0.0/25
+
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+
+  InternetRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetAttachment
+    Properties:
+      RouteTableId: !Ref Routes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Internet
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref Routes
+
+  HostFirewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Outbound Tailcat and SSM. Workspace ports bind to loopback.
+      VpcId: !Ref Network
+
+  WorkspaceImages:
+    Type: AWS::ECR::Repository
+    Properties:
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  HostRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: PullWorkspaceImage
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !GetAtt WorkspaceImages.Arn
+
+  HostIdentity:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref HostRole
+
+  HostConfiguration:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - Key: Project
+                Value: !Ref AWS::StackName
+
+  Host:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - InternetRoute
+      - SubnetRoutes
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref HostConfiguration
+        Version: !GetAtt HostConfiguration.LatestVersionNumber
+      ImageId: !Ref UbuntuAMI
+      InstanceType: m8g.2xlarge
+      IamInstanceProfile: !Ref HostIdentity
+      NetworkInterfaces:
+        - AssociatePublicIpAddress: true
+          DeviceIndex: '0'
+          GroupSet: [!Ref HostFirewall]
+          SubnetId: !Ref Subnet
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            DeleteOnTermination: true
+            Encrypted: true
+            VolumeSize: 40
+            VolumeType: gp3
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+        - Key: Project
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          apt-get update -q
+          apt-get install -y --no-install-recommends unzip
+
+          curl --fail --silent --show-error --location --retry 4 -o awscli.zip \
+            https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.43.0.zip
+          curl --fail --silent --show-error --location --retry 4 -o k3s-arm64 \
+            https://github.com/k3s-io/k3s/releases/download/v1.37.2%2Bk3s1/k3s-arm64
+          curl --fail --silent --show-error --location --retry 4 -o install-k3s.sh \
+            https://raw.githubusercontent.com/k3s-io/k3s/f6973cb850e9b245585363d15bde80904ac862fd/install.sh
+          curl --fail --silent --show-error --location --retry 4 -o tailcat.tar.gz \
+            https://github.com/tailscale/tailcat/releases/download/v0.8.0/tailcat_0.8.0_linux_arm64.tar.gz
+          sha256sum --check <<'CHECKSUMS'
+          a1528f2305d1e5ba35705f3d20759a249ffdf1fdff5054cd636f28fab439d465  awscli.zip
+          a779ccf1e5e2e33a62f5a29c2f1c0bbf99431e100579d4c10f0aa0742a6aa84b  k3s-arm64
+          ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  install-k3s.sh
+          15146751ae42730c93fa13ebf609c462c8d167bcfda0b67f8f9c337eb4981e99  tailcat.tar.gz
+          CHECKSUMS
+          unzip -q awscli.zip
+          ./aws/install
+          install -m 0755 k3s-arm64 /usr/local/bin/k3s
+          tar -xzf tailcat.tar.gz tailcat
+          install -m 0755 tailcat /usr/local/bin/tailcat
+          INSTALL_K3S_SKIP_DOWNLOAD=true sh install-k3s.sh server \
+            --disable traefik --disable servicelb --disable metrics-server \
+            --secrets-encryption --write-kubeconfig-mode 0600
+          install -d -m 0700 /etc/subtract/workspaces
+
+Outputs:
+  InstanceId:
+    Value: !Ref Host
+  Registry:
+    Value: !GetAtt WorkspaceImages.RepositoryUri

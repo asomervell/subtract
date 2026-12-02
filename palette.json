@@ -31,7 +31,7 @@
     "panel": true,
     "applets": true,
     "maximized_apps": false,
-    "transparent_bg_alpha": "85",
+    "transparent_bg_alpha": "F2",
     "transparent_component_alpha": "9E"
   },
   "geometry": {

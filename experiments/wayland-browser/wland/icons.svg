@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="editor" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#e7dece"/>
+    <path d="M11 8h7l4 4v11a1 1 0 0 1-1 1H11a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" fill="#faf8f2" stroke="#775e39" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M18 8v4h4m-9 4h6m-6 3h5" fill="none" stroke="#775e39" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="files" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#dbe6e5"/>
+    <path d="M8 12a2 2 0 0 1 2-2h5l2 2h5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2Z" fill="#5d8c87" stroke="#32645e" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M9 15h14" stroke="#a0c5bc" stroke-width="1.3"/>
+  </symbol>
+  <symbol id="terminal" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#363638"/>
+    <path d="m10 12 4 4-4 4m7 0h5" fill="none" stroke="#eeede8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="grok" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#252525"/>
+    <path d="M21.5 10.5a8 8 0 1 0 1.2 8.8L25 10m-9 9 9-9" fill="none" stroke="#f5f4ef" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="oh-my-pi" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#54406d"/>
+    <path d="M9 13h14m-11 0v7m7-7v5.5a1.5 1.5 0 0 0 3 0" fill="none" stroke="#f5edf9" stroke-width="1.8" stroke-linecap="round"/>
+  </symbol>
+  <symbol id="window" viewBox="0 0 32 32">
+    <rect x="3" y="3" width="26" height="26" rx="7" fill="#e4e2da"/>
+    <rect x="8.5" y="9" width="15" height="14" rx="2.5" fill="none" stroke="#53514a" stroke-width="1.5"/>
+    <path d="M9 13h14" stroke="#53514a" stroke-width="1.5"/>
+  </symbol>
+</svg>
