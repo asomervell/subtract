@@ -87,7 +87,7 @@ class Pilot:
         payload = base64.b64encode(archive.getvalue()).decode()
         script = f"""#!/bin/bash
 set -euo pipefail
-cloud-init status --wait >&2
+cloud-init status --wait >&2 || systemctl is-active --quiet k3s
 install -d -m 0755 {HOST_DIR}
 printf '%s' {shlex.quote(payload)} | base64 -d | tar -xz -C {HOST_DIR}
 install -d -m 0755 /var/lib/kubelet/seccomp
