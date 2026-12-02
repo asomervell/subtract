@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import tempfile
@@ -126,7 +127,8 @@ class Project:
             "--parameters", arguments,
         )
         with tempfile.TemporaryFile(mode="w+") as output:
-            process = subprocess.Popen(command, stdout=output, stderr=output, stdin=subprocess.DEVNULL)
+            process = subprocess.Popen(command, stdout=output, stderr=output, stdin=subprocess.DEVNULL,
+                                       start_new_session=True)
             try:
                 for _ in range(120):
                     if process.poll() is not None:
@@ -141,13 +143,23 @@ class Project:
                     raise RuntimeError(f"SSM tunnel to {host} did not become ready.")
                 yield local_port
             finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGINT)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGTERM)
+                output.seek(0)
+                session = re.search(r"Starting session with SessionId: ([A-Za-z0-9_-]+)", output.read())
+                if session:
+                    result = subprocess.run(self.aws_command("ssm", "terminate-session", "--session-id", session[1]),
+                                            text=True, capture_output=True)
+                    if result.returncode and "Session is not in a valid state" not in result.stderr:
+                        raise RuntimeError("AWS did not confirm the Session Manager tunnel closed.")
 
     @contextlib.contextmanager
     def cluster(self, settings):

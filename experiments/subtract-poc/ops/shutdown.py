@@ -41,6 +41,11 @@ def workspace_volumes(project, cluster):
     return {item["VolumeId"]: item for item in settings["Volumes"]}
 
 
+def still_running(kubectl):
+    return any(pod.get("status", {}).get("phase") not in {"Failed", "Succeeded"}
+               for pod in kube_objects(kubectl, "pods", "-A", "-l", MANAGED))
+
+
 def quiesce(project, settings):
     with project.database(settings) as environment:
         execute(
@@ -55,7 +60,7 @@ def quiesce(project, settings):
             name = app["metadata"]["name"]
             namespace = app["metadata"]["namespace"]
             kube(kubectl, "scale", f"deployment/{name}", "-n", namespace, "--replicas=0")
-        await_condition(lambda: not kube_objects(kubectl, "pods", "-A", "-l", MANAGED))
+        await_condition(lambda: not still_running(kubectl))
         volumes = workspace_volumes(project, settings["cluster_name"])
         for volume in kube_objects(kubectl, "pv"):
             spec = volume["spec"]

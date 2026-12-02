@@ -25,7 +25,7 @@ Small reserves 1 vCPU and 2 GiB. Large reserves 4 vCPU and 16 GiB. Changing size
 Use the `subtract-poc` AWS CLI profile with the dedicated member account role. The commands need OpenTofu, AWS CLI with Session Manager plugin, kubectl, psql, Docker, and Python 3. Keep state and configuration in a private directory. On macOS the default is `~/Library/Application Support/Subtract POC`.
 
 ```sh
-export SUBTRACT_POC_ACCOUNT_ID=<dedicated-member-account-id>
+export SUBTRACT_POC_ACCOUNT_ID='replace-with-dedicated-member-account-id'
 export AWS_PROFILE=subtract-poc AWS_REGION=us-west-1
 export SUBTRACT_POC_STATE_DIR="$HOME/Library/Application Support/Subtract POC"
 export TF_DATA_DIR="$SUBTRACT_POC_STATE_DIR/tofu-data"
