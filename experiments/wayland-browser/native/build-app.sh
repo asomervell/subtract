@@ -29,15 +29,28 @@ icons="$bundle/Contents/Resources/DockIcons"
 mkdir -p "$icons/light" "$icons/dark"
 scratch=$(mktemp -d "$target/dock-icons.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
-PYTHONDONTWRITEBYTECODE=1 python3 - "$repository/scripts" "$scratch/fallback" <<'PY'
+PYTHONDONTWRITEBYTECODE=1 python3 - "$repository/scripts" "$scratch" <<'PY'
 import sys
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
+from build_branding import svg_distributor_emblem
 from build_icons import generate_all_icon_themes
 
-generate_all_icon_themes(Path(sys.argv[2]))
+scratch = Path(sys.argv[2])
+generate_all_icon_themes(scratch / "fallback")
+(scratch / "Subtract.svg").write_text(svg_distributor_emblem(size=1024), encoding="utf-8")
 PY
+
+iconset="$scratch/Subtract.iconset"
+mkdir "$iconset"
+sips -s format png "$scratch/Subtract.svg" --out "$scratch/Subtract.png" >/dev/null
+for size in 16 32 128 256 512; do
+    retina=$((size * 2))
+    sips -z "$size" "$size" "$scratch/Subtract.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z "$retina" "$retina" "$scratch/Subtract.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil --convert icns --output "$bundle/Contents/Resources/Subtract.icns" "$iconset"
 
 render_icon() {
     [ -f "$1" ] && sips -s format png -z 96 96 "$1" --out "$scratch/icon.png" >/dev/null 2>&1

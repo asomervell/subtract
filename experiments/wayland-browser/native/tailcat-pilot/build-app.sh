@@ -20,6 +20,9 @@ native_app="$app/Contents/Helpers/Subtract Workspace.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 ditto "$source_app" "$native_app"
 cp "$source_app/Contents/Info.plist" "$app/Contents/Info.plist"
+if [ -f "$source_app/Contents/Resources/Subtract.icns" ]; then
+    cp "$source_app/Contents/Resources/Subtract.icns" "$app/Contents/Resources/"
+fi
 
 plutil -replace CFBundleExecutable -string subtract-cloud "$app/Contents/Info.plist"
 bundle_identifier=com.subtractos.workspace.tailcat.device
