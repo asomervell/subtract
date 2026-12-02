@@ -24,6 +24,14 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
     private var workspace: Process?
     private var progress: NSPanel?
 
+    #if SUBTRACT_POC_CLIENT
+    private static let activationInstructions = "Copy your device code into the Subtract dashboard."
+    private static let activationSource = "the Subtract dashboard"
+    #else
+    private static let activationInstructions = "Send your device code to your workspace admin to get an activation code."
+    private static let activationSource = "your workspace admin"
+    #endif
+
     static func main() {
         let app = NSApplication.shared
         let launcher = WorkspaceLauncher()
@@ -97,7 +105,7 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
 
     private func showActivationPrompt(detail: String? = nil) {
         guard let device else { return }
-        var message = detail ?? "Send your device code to your workspace admin to get an activation code."
+        var message = detail ?? Self.activationInstructions
         var activation = ""
         while true {
             let alert = NSAlert()
@@ -125,12 +133,12 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
                     connect(activation, remember: true)
                     return
                 }
-                message = "Enter the activation code from your workspace admin."
+                message = "Enter the activation code from \(Self.activationSource)."
             case .alertSecondButtonReturn:
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 if pasteboard.setString(device.publicKey, forType: .string) {
-                    message = "Device code copied. Send it to your workspace admin."
+                    message = "Device code copied. \(Self.activationInstructions)"
                 } else {
                     message = "Subtract couldn’t copy your device code."
                 }
@@ -149,7 +157,8 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
         child.executableURL = forwarderURL
         child.standardInput = input
         child.standardOutput = output
-        child.standardError = FileHandle.nullDevice
+        child.standardError = ProcessInfo.processInfo.environment["SUBTRACT_LATENCY_TRACE"] == "1"
+            ? FileHandle.standardError : FileHandle.nullDevice
         do {
             var payload = try JSONEncoder().encode(
                 ForwarderRequest(activation: activation, devicePrivateKey: device.privateKey)
@@ -203,7 +212,7 @@ final class WorkspaceLauncher: NSObject, NSApplicationDelegate {
             case "invalid-key":
                 detail = "This activation code is invalid."
             case "wrong-device":
-                detail = "This activation code belongs to a different device. Send your device code to your workspace admin."
+                detail = "This activation code belongs to a different device. \(Self.activationInstructions)"
             default:
                 detail = "Subtract couldn’t reach your workspace."
             }

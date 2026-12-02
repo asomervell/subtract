@@ -1,0 +1,20 @@
+[package]
+name = "subtract-dashboard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+hmac = "0.12"
+laravel-rust = { version = "=0.1.3", default-features = false, features = ["database-postgres"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

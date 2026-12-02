@@ -1,0 +1,187 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: subtract-platform
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: subtract-controller
+  namespace: subtract-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: subtract-controller
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods", "persistentvolumes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["namespaces", "persistentvolumeclaims"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "create", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "create", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "create"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["list"]
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    resourceNames: ["isolated-sandbox"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: subtract-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: subtract-controller
+subjects:
+  - kind: ServiceAccount
+    name: subtract-controller
+    namespace: subtract-platform
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: subtract-controller-secrets
+  namespace: subtract-platform
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: subtract-controller-secrets
+  namespace: subtract-platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: subtract-controller-secrets
+subjects:
+  - kind: ServiceAccount
+    name: subtract-controller
+    namespace: subtract-platform
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: subtract-tenant-pods
+spec:
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - {key: subtractos.com/account, operator: Exists}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+  failurePolicy: Fail
+  validations:
+    - expression: >-
+        has(object.spec.runtimeClassName) && object.spec.runtimeClassName == 'isolated-sandbox' &&
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        has(object.metadata.annotations) && 'sandbox.amazonaws.com/policy' in object.metadata.annotations &&
+        size(object.metadata.annotations['sandbox.amazonaws.com/policy']) > 0 &&
+        has(object.spec.nodeSelector) &&
+        'subtractos.com/pool' in object.spec.nodeSelector &&
+        object.spec.nodeSelector['subtractos.com/pool'] == 'sandbox'
+      message: Computer pods require the isolated Nitro runtime, its policy, and sandbox nodes.
+    - expression: >-
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.volumes) || object.spec.volumes.all(v,
+          has(v.emptyDir) || has(v.persistentVolumeClaim))) &&
+        (!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0)
+      message: Computer pods may use only their own guest network and disk.
+    - expression: >-
+        object.spec.containers.all(c,
+          !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged ||
+          (c.name == 'docker' && c.image == 'public.ecr.aws/docker/library/docker:29.9.2-dind@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977')) &&
+        (!has(object.spec.initContainers) || object.spec.initContainers.all(c,
+          !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged ||
+          (c.name == 'configure-guest' &&
+           c.image == 'public.ecr.aws/docker/library/docker:29.9.2-dind@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977' &&
+           has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem &&
+           (!has(c.volumeMounts) || size(c.volumeMounts) == 0) &&
+           c.command == ['/bin/sh', '-ec'] &&
+           c.args == ['echo 128 > /proc/sys/user/max_user_namespaces'])))
+      message: Only the pinned Docker daemon and guest initialization command can run privileged inside a Computer.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: subtract-tenant-pods
+spec:
+  policyName: subtract-tenant-pods
+  validationActions: ["Deny"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: subtract-controller
+  namespace: subtract-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: subtract-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: subtract-controller
+    spec:
+      serviceAccountName: subtract-controller
+      nodeSelector:
+        subtractos.com/pool: platform
+      tolerations:
+        - key: subtractos.com/pool
+          operator: Equal
+          value: platform
+          effect: NoSchedule
+      containers:
+        - name: controller
+          image: CONTROLLER_IMAGE
+          envFrom:
+            - configMapRef:
+                name: subtract-controller-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: subtract-controller-connection
+                  key: DATABASE_URL
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}

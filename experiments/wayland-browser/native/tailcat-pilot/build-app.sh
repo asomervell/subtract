@@ -22,14 +22,24 @@ ditto "$source_app" "$native_app"
 cp "$source_app/Contents/Info.plist" "$app/Contents/Info.plist"
 
 plutil -replace CFBundleExecutable -string subtract-cloud "$app/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat.device "$app/Contents/Info.plist"
+bundle_identifier=com.subtractos.workspace.tailcat.device
+relay_host=
+if [ "${SUBTRACT_POC_CLIENT:-0}" = 1 ]; then
+    bundle_identifier=com.subtractos.workspace.tailcat.poc
+    relay_host=relay.poc.subtractos.com
+    set -- -D SUBTRACT_POC_CLIENT
+else
+    set --
+fi
+plutil -replace CFBundleIdentifier -string "$bundle_identifier" "$app/Contents/Info.plist"
 plutil -replace CFBundleName -string 'Subtract Team Pilot' "$app/Contents/Info.plist"
-plutil -replace CFBundleIdentifier -string com.subtractos.workspace.tailcat.device.session "$native_app/Contents/Info.plist"
+plutil -replace CFBundleIdentifier -string "$bundle_identifier.session" "$native_app/Contents/Info.plist"
 xcrun --sdk macosx swiftc -O -target arm64-apple-macos14.0 -parse-as-library \
-    "$root/WorkspaceLauncher.swift" "$root/WorkspaceKey.swift" -o "$app/Contents/MacOS/subtract-cloud"
+    "$@" "$root/WorkspaceLauncher.swift" "$root/WorkspaceKey.swift" -o "$app/Contents/MacOS/subtract-cloud"
 (
     cd "$root/forwarder"
-    CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly -trimpath -ldflags='-s -w' \
+    CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -mod=readonly -trimpath \
+        -ldflags="-s -w -X main.requiredRelay=$relay_host" \
         -o "$app/Contents/MacOS/workspace-forwarder" .
 )
 cp "$root/forwarder/TAILCAT-LICENSE" "$app/Contents/Resources/TAILCAT-LICENSE"

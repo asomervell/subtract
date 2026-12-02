@@ -56,6 +56,9 @@ func main() {
 		fmt.Println("unreachable")
 		return
 	}
+	if os.Getenv("SUBTRACT_LATENCY_TRACE") == "1" {
+		go traceConnection(ctx, client)
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		fmt.Println("unreachable")
@@ -73,6 +76,28 @@ func main() {
 			return
 		}
 		go forward(ctx, client, local)
+	}
+}
+
+func traceConnection(ctx context.Context, client *tailcat.Client) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		ping, cancel := context.WithTimeout(ctx, 3*time.Second)
+		result, err := client.DiscoPing(ping)
+		cancel()
+		if err == nil {
+			route := "regional-derp"
+			if result.Endpoint != "" {
+				route = "direct"
+			}
+			fmt.Fprintf(os.Stderr, "subtract_tailcat route=%s rtt_ms=%.2f\n", route, result.LatencySeconds*1e3)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 

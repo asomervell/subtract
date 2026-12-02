@@ -87,7 +87,7 @@ enum WorkspaceKey {
     private static func query(_ account: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.subtractos.workspace.tailcat.device",
+            kSecAttrService as String: Bundle.main.bundleIdentifier ?? "com.subtractos.workspace.tailcat.device",
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
         ]

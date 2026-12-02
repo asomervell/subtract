@@ -16,6 +16,9 @@ const maxActivationBytes = 4101 // Includes the swp2_ prefix.
 
 var teamWorkspace = regexp.MustCompile(`^member-[0-9a-f]{32}$`)
 
+// Set at build time for a client distributed by a dedicated deployment.
+var requiredRelay string
+
 type device struct {
 	PrivateKey key.NodePrivate `json:"private_key"`
 	PublicKey  key.NodePublic  `json:"public_key"`
@@ -59,7 +62,23 @@ func parseConnection(data []byte) (activation, key.NodePrivate, string) {
 	if err != nil || info.ServerPublic.IsZero() || info.PresharedKey.IsZero() {
 		return activation{}, key.NodePrivate{}, "invalid-key"
 	}
+	if requiredRelay != "" && !matchesRelay(info, requiredRelay) {
+		return activation{}, key.NodePrivate{}, "invalid-key"
+	}
 	return grant, request.DevicePrivateKey, ""
+}
+
+func matchesRelay(info tailcat.ConnInfo, host string) bool {
+	if info.Hybrid || info.RegionID != 0 || len(info.Region) != 1 {
+		return false
+	}
+	region := info.Region[0]
+	if region == nil || len(region.Nodes) != 1 || region.Nodes[0] == nil {
+		return false
+	}
+	node := region.Nodes[0]
+	return node.HostName == host && !node.InsecureForTests && !node.STUNOnly &&
+		node.CertName == "" && node.IPv4 == "" && node.IPv6 == "" && node.DERPPort == 0 && node.STUNPort == 0
 }
 
 func decodeObject(data []byte, target any) bool {

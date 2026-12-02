@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tailscale/tailcat"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
 )
 
@@ -51,6 +52,27 @@ func TestActivationRequiresMatchingDevice(t *testing.T) {
 				t.Fatal("activation or recipient key changed while parsing")
 			}
 		})
+	}
+}
+
+func TestPilotGrantUsesTheRegionalRelay(t *testing.T) {
+	const host = "relay.poc.subtractos.com"
+	info := tailcat.ConnInfo{Region: []*tailcfg.DERPRegion{{
+		RegionID: 1,
+		Nodes:    []*tailcfg.DERPNode{{HostName: host, RegionID: 1}},
+	}}}
+	if !matchesRelay(info, host) {
+		t.Fatal("dedicated TLS relay rejected")
+	}
+	if matchesRelay(info, "relay.example.org") {
+		t.Fatal("grant accepted for another deployment")
+	}
+	override := tailcat.ConnInfo{Region: []*tailcfg.DERPRegion{{
+		RegionID: 1,
+		Nodes:    []*tailcfg.DERPNode{{HostName: host, RegionID: 1, IPv4: "192.0.2.4"}},
+	}}}
+	if matchesRelay(override, host) || matchesRelay(tailcat.ConnInfo{RegionID: 1}, host) {
+		t.Fatal("grant accepted with relay endpoint override")
 	}
 }
 
