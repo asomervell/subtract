@@ -211,23 +211,30 @@ test "$denied" = '{"Allow":false}'
     apply_settings(project, {"enable_relay_endpoint": True})
 
 
-def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac=False, preview_mac=False):
+def dashboard_settings(
+    project, digest, config, *, personal_pilot, team_pilot=False, notarized_mac=False, preview_mac=False,
+):
     image = image_ref(project, "dashboard", digest)
-    if preview_mac and (not personal_pilot or notarized_mac):
-        raise ValueError("The Mac preview is available only in the personal pilot.")
+    if personal_pilot and team_pilot:
+        raise ValueError("Choose one invite-only pilot mode.")
+    invite_only = personal_pilot or team_pilot
+    if preview_mac and (not invite_only or notarized_mac):
+        raise ValueError("The Mac preview is available only in an invite-only pilot.")
     email = r"[^,\s@]+@[^,\s@]+"
     required = {
         "GOOGLE_CLIENT_ID": r"[A-Za-z0-9_-]+\.apps\.googleusercontent\.com",
         "GOOGLE_CLIENT_SECRET": r"[A-Za-z0-9_-]{10,256}",
-        "SUBTRACT_BETA_EMAILS": email,
+        "SUBTRACT_BETA_EMAILS": email if personal_pilot else rf"{email}(?:,\s*{email})*",
     }
-    if not personal_pilot:
+    if not invite_only:
         if not notarized_mac:
-            raise ValueError("The team deployment requires a verified notarized Mac archive.")
-        required = {**required, "SUBTRACT_BETA_EMAILS": rf"{email}(?:,\s*{email})*",
-                    "STRIPE_TEST_SECRET_KEY": r"sk_test_[A-Za-z0-9_]{16,256}",
-                    "STRIPE_TEST_WEBHOOK_SECRET": r"whsec_[A-Za-z0-9_]{16,256}",
-                    "STRIPE_TEST_PRICE_ID": r"price_[A-Za-z0-9_]{8,100}"}
+            raise ValueError("The checkout deployment requires a verified notarized Mac archive.")
+        required = {
+            **required,
+            "STRIPE_TEST_SECRET_KEY": r"sk_test_[A-Za-z0-9_]{16,256}",
+            "STRIPE_TEST_WEBHOOK_SECRET": r"whsec_[A-Za-z0-9_]{16,256}",
+            "STRIPE_TEST_PRICE_ID": r"price_[A-Za-z0-9_]{8,100}",
+        }
     if not isinstance(config, dict) or set(config) != required.keys():
         raise ValueError("Dashboard configuration must contain exactly the documented fields.")
     for key, pattern in required.items():
@@ -256,7 +263,9 @@ def dashboard_settings(project, digest, config, *, personal_pilot, notarized_mac
     }
 
 
-def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_mac=False, preview_mac=False):
+def open_dashboard(
+    project, digest, configuration, *, personal_pilot, team_pilot=False, notarized_mac=False, preview_mac=False,
+):
     settings = project.outputs()
     verify_relay_dns(settings)
     execute(["curl", "--fail", "--silent", "--show-error", "--max-time", "15",
@@ -266,7 +275,8 @@ def open_dashboard(project, digest, configuration, *, personal_pilot, notarized_
             raise ValueError("Use a dashboard configuration file readable only by its owner.")
         config = json.load(file)
     apply_settings(project, dashboard_settings(
-        project, digest, config, personal_pilot=personal_pilot, notarized_mac=notarized_mac, preview_mac=preview_mac,
+        project, digest, config, personal_pilot=personal_pilot, team_pilot=team_pilot,
+        notarized_mac=notarized_mac, preview_mac=preview_mac,
     ))
 
 
@@ -308,9 +318,12 @@ def main():
     mac_download.add_argument("--notarized-mac", action="store_true",
                               help="Confirm the dashboard image embeds the verified notarized Mac archive.")
     mac_download.add_argument("--preview-mac", action="store_true",
-                              help="Offer the ad hoc signed Mac archive to the personal pilot account.")
-    dashboard.add_argument("--personal-pilot", action="store_true",
-                           help="Allow one Google tester to provision Computers without checkout.")
+                              help="Offer the ad hoc signed Mac archive to invite-only pilot accounts.")
+    pilot = dashboard.add_mutually_exclusive_group()
+    pilot.add_argument("--personal-pilot", action="store_true",
+                       help="Allow one Google tester to provision Computers without checkout.")
+    pilot.add_argument("--team-pilot", action="store_true",
+                       help="Allow named Google testers to provision their own Computers without checkout.")
     costs = sub.add_parser("cost-report")
     costs.add_argument("start")
     costs.add_argument("end")
@@ -318,8 +331,8 @@ def main():
     down.add_argument("--execute", action="store_true", required=True,
                       help="Freeze the POC, preserve recovery snapshots, and remove its infrastructure.")
     options = parser.parse_args()
-    if options.action == "open-dashboard" and not (options.personal_pilot or options.notarized_mac):
-        dashboard.error("choose --personal-pilot or provide the team build with --notarized-mac")
+    if options.action == "open-dashboard" and not (options.personal_pilot or options.team_pilot or options.notarized_mac):
+        dashboard.error("choose --personal-pilot, --team-pilot, or provide a notarized build for checkout")
     try:
         project = Project()
         actions = {
@@ -331,7 +344,7 @@ def main():
             "install-relay": (install_relay, (getattr(options, "digest", None),)),
             "open-relay": (open_relay, ()),
             "open-dashboard": (lambda digest, config: open_dashboard(
-                project, digest, config, personal_pilot=options.personal_pilot,
+                project, digest, config, personal_pilot=options.personal_pilot, team_pilot=options.team_pilot,
                 notarized_mac=options.notarized_mac, preview_mac=options.preview_mac),
                 (getattr(options, "digest", None), getattr(options, "configuration", None))),
             "cost-report": (cost_report, (getattr(options, "start", None), getattr(options, "end", None))),

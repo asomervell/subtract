@@ -55,9 +55,9 @@ Build the signed Mac distribution with [macos/build.sh](macos/build.sh). The scr
 
 Create a private JSON file (mode 0600) with `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SUBTRACT_BETA_EMAILS` (comma separated), `STRIPE_TEST_SECRET_KEY`, `STRIPE_TEST_WEBHOOK_SECRET`, and `STRIPE_TEST_PRICE_ID`. Configure Google's redirect URI as `https://poc.subtractos.com/auth/google/callback` and the Stripe test webhook endpoint as `https://poc.subtractos.com/stripe/webhook`. Use the subscription lifecycle and completed-checkout events listed in [the dashboard webhook handler](dashboard/src/billing.rs). Then run `python3 "$ops" open-dashboard "$dashboard_digest" "$private_configuration" --notarized-mac`. The operator moves secrets to SSM SecureString parameters. OpenTofu receives their ARNs.
 
-For a one-person pilot, add the Google account under **Test users** in Google Auth Platform. Supply the same three Google and invite fields with a single email in `SUBTRACT_BETA_EMAILS`. Run `open-dashboard` with `--personal-pilot` to enable sign-in and Computer provisioning. Add `--notarized-mac` once the dashboard image includes the verified Mac ZIP. The one-person pilot keeps checkout off.
+For an invite-only pilot with checkout off, supply the same three Google and invite fields. Run `open-dashboard` with `--personal-pilot` for one email or `--team-pilot` for a comma-separated list in `SUBTRACT_BETA_EMAILS`. Each invited Google account can provision its own Computers. The dashboard requests only Google's basic identity scopes and enforces the invite list after Google sign-in. If only the SSM values changed, force a new ECS deployment so the dashboard tasks reload them.
 
-To offer an ad hoc signed Apple Silicon preview to the personal pilot account, place `Subtract-Pilot-Preview-Apple-Silicon.zip` in the dashboard build context and use `--personal-pilot --preview-mac`. The download requires sign-in. Replace the preview with the notarized build when it is available.
+To offer an ad hoc signed Apple Silicon preview to invited accounts, place `Subtract-Pilot-Preview-Apple-Silicon.zip` in the dashboard build context and pass `--preview-mac` with the pilot flag. The download requires sign-in. Pass `--notarized-mac` once the dashboard image includes the verified Mac ZIP.
 
 ## Acceptance
 
